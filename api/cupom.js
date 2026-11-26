@@ -47,6 +47,18 @@ function fmtCNPJ(v) {
   if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
   return String(v || '');
 }
+// telefone do vendedor como o cliente lê: (54) 98127-9282
+// (mesma regra do app, em public/js/calc.js — se mudar lá, mude aqui)
+function fmtFone(v) {
+  let d = String(v == null ? '' : v).replace(/\D/g, '');
+  if (!d) return '';
+  if ((d.length === 12 || d.length === 13) && d.slice(0, 2) === '55') d = d.slice(2);
+  if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
+  if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
+  if (d.length === 9) return d.slice(0, 5) + '-' + d.slice(5);
+  if (d.length === 8) return d.slice(0, 4) + '-' + d.slice(4);
+  return String(v == null ? '' : v);
+}
 
 // montarLinhas é puro (testável em Node)
 // ordem oficial do catalogo (mesma do app): o cupom impresso sai sempre nesta
@@ -95,7 +107,7 @@ function montarLinhas({ pedido, itens, cliente, rep, produtos, observacoes, base
   const L = [];
   const t = (content, o) => L.push(Object.assign({ type: 0, content, bold: 0, align: 0, format: 0 }, o));
   const negativo = Number(pedido.total_valor) < 0;
-  const fone = rep.contato || rep.telefone || rep.celular || '';
+  const fone = fmtFone(rep.contato || rep.telefone || rep.celular || '');
   const prodDe = (id) => produtos.find(p => p.id === id) || {};
   itens = ordenarItens(itens, produtos);
 
@@ -106,7 +118,7 @@ function montarLinhas({ pedido, itens, cliente, rep, produtos, observacoes, base
   t('Pedido no ' + (pedido.numero || 'PENDENTE'), { bold: 1, format: 1 });
   t('Data: ' + dataBR(pedido.data_pedido));
   t('Vendedor: ' + (rep.nome || ''));
-  if (fone) t('Contato do vendedor: ' + fone);
+  if (fone) t('Contato: ' + fone);
   t('Cond. pgto: ' + (pedido.condicao_pagamento || '-'));
   t('--------------------------------', { align: 1 });
   t(cliente.nome || '', { bold: 1 });

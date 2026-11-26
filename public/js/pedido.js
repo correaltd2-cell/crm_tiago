@@ -477,7 +477,7 @@
           ' Pedido NEGATIVO — o valor vira CRÉDITO do cliente.') : null,
         el('div', { class: 'sub mt4' },
           `${cli.nome} · ${dataBR(ped.data)} · Vendedor: ${rep.nome}` +
-          ((rep.contato || rep.telefone) ? ' (' + (rep.contato || rep.telefone) + ')' : '') + ' · ' +
+          (C.foneDoRep(rep) ? ' (' + C.foneDoRep(rep) + ')' : '') + ' · ' +
           `Tabela ${ped.tabela === 'lucro' ? 'Lucro Presumido' : 'Simples'}` +
           (ped.condicao_pagamento ? ' · ' + ped.condicao_pagamento : '')),
         el('div', { class: 'tabela-scroll mt8' , html:
@@ -996,7 +996,7 @@
         (p.condicao_pagamento ? ' · ' + p.condicao_pagamento : '')),
       (() => {
         const rp = DB.byId('representantes', p.representante_id) || {};
-        const fone = rp.contato || rp.telefone || rp.celular || '';
+        const fone = C.foneDoRep(rp);
         return el('div', { class: 'sub mt4' }, ico('usuario', 'ic-sm'), ' Vendedor: ' + (rp.nome || '—') +
           (fone ? ' · ' + fone : ' · sem telefone no cadastro (Admin → Vendedores)'));
       })(),

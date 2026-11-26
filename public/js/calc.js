@@ -13,6 +13,27 @@
     return String(v || '');
   }
 
+  // Telefone do vendedor como o cliente lê: (54) 98127-9282.
+  // Aceita com ou sem o 55 do país e com ou sem o 9 do celular. Se não for um
+  // telefone reconhecido, devolve exatamente o que veio — nunca inventa dígito
+  // nem corta número que a gente não entendeu.
+  function fmtFone(v) {
+    let d = String(v == null ? '' : v).replace(/\D/g, '');
+    if (!d) return '';
+    if ((d.length === 12 || d.length === 13) && d.slice(0, 2) === '55') d = d.slice(2);
+    if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
+    if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
+    if (d.length === 9) return d.slice(0, 5) + '-' + d.slice(5);
+    if (d.length === 8) return d.slice(0, 4) + '-' + d.slice(4);
+    return String(v == null ? '' : v);
+  }
+  // o telefone do VENDEDOR pode estar em contato, telefone ou celular
+  // (no cliente, "contato" é o nome da pessoa — por isso esta função é só do rep)
+  function foneDoRep(rep) {
+    const r = rep || {};
+    return fmtFone(r.contato || r.telefone || r.celular || '');
+  }
+
   // ---------- Dinheiro ----------
   function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
   function fmtMoney(n) {
@@ -756,7 +777,7 @@
     TABELAS_PERMITIDAS, NOME_TABELA, tabelaPermitida, tabelasDoCliente,
     ORDEM_PRODUTOS, ORDEM_TAMANHO, ordemProduto, ordenarProdutos, ordenarItens,
     PRODUTOS_DISPLAY, ehDisplay, rotuloSuporte, rotuloDeixadas,
-    fmtCNPJ,
+    fmtCNPJ, fmtFone, foneDoRep,
     round2, fmtMoney, fmtPct, calcItem, calcTotais, aplicarDesconto, calcComissao, cicloDoDia,
     pctComissao, recebimentoComissao, PCT_NOVO, PCT_SIMPLES, PCT_LUCRO,
     CICLO_CLASSE, CLASSES, classeDe, cicloDaClasse, cicloDoCliente,

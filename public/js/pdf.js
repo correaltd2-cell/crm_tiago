@@ -186,7 +186,7 @@
 
     // Vendedor / tabela
     pg.text(M, y, 'Vendedor: ' + (rep.nome || ''), 9, true);
-    pg.text(M + 220, y, 'Contato: ' + (rep.contato || rep.telefone || rep.celular || '—'), 9);
+    pg.text(M + 220, y, 'Contato: ' + (C.foneDoRep(rep) || '—'), 9);
     pg.text(W - M, y, 'Tabela: ' + nomeTabela, 9, true, 'right');
     y -= 14;
     pg.text(M, y, 'Condição de pagamento: ' + (pedido.condicao_pagamento || '—'), 9);
@@ -360,9 +360,9 @@
     hr(true);
     txt('Pedido nº ' + (pedido.numero || 'PENDENTE'), 8.5, { b: true }, 10);
     txt('Data: ' + dataBR(pedido.data_pedido), 7, {}, 9);
-    const foneRep = rep.contato || rep.telefone || rep.celular || '';
+    const foneRep = C.foneDoRep(rep);
     txt('Vendedor: ' + (rep.nome || ''), 7, {}, 9);
-    if (foneRep) txt('Contato do vendedor: ' + foneRep, 7, {}, 9);
+    if (foneRep) txt('Contato: ' + foneRep, 7, {}, 9);
     txt('Tabela: ' + nomeTabela, 7, {}, 9);
     for (const l of wrap('Cond. pgto: ' + (pedido.condicao_pagamento || '—'), 7, CIN)) txt(l, 7, {}, 9);
     hr();
@@ -506,7 +506,7 @@
     const F = (px) => Math.round(px * k);
     const dataBR = (iso) => iso ? iso.split('-').reverse().join('/') : '';
     const prodDe = (id) => (produtos.find(p => p.id === id) || {});
-    const fone = rep.contato || rep.telefone || rep.celular || '';
+    const fone = C.foneDoRep(rep);
     const negativo = Number(pedido.total_valor) < 0;
 
     // O cupom NÃO leva a assinatura — só o nome de quem recebeu.

@@ -192,12 +192,48 @@ eq('cupom confirma o recebimento sem citar nome de pessoa',
 eq('e o nome de quem recebeu NÃO sai no cupom',
   linhasBt.every(l => !String(l.content).includes('Raissa')), true);
 eq('CNPJ formatado no cupom', linhasBt.some(l => String(l.content).includes('10.768.389/0014-98')), true);
+// o telefone do vendedor fica guardado só com os números; quem põe a máscara
+// é o cupom, para o cliente conseguir ler e ligar
+{
+  const linhasFone = montarLinhas({
+    pedido: { numero: 9, data_pedido: '2026-02-10', total_valor: 100, condicao_pagamento: '30 dias' },
+    itens: [], cliente: { nome: 'FARMACIA TESTE' },
+    rep: { nome: 'Gustavo', contato: '54981279282' },
+    produtos: [], baseURL: 'https://app-newstar.vercel.app'
+  });
+  const lf = linhasFone.find(l => String(l.content).startsWith('Contato:'));
+  eq('cupom põe a máscara no telefone do vendedor', lf && lf.content, 'Contato: (54) 98127-9282');
+  eq('e a linha do contato cabe na bobina de 58mm (32 colunas)',
+    lf && lf.content.length <= 32, true);
+}
 
 console.log('CNPJ/CPF formatado:');
 eq('CNPJ com pontuação', C.fmtCNPJ('09446409000100'), '09.446.409/0001-00');
 eq('CPF com pontuação', C.fmtCNPJ('12345678901'), '123.456.789-01');
 eq('já formatado continua certo', C.fmtCNPJ('09.446.409/0001-00'), '09.446.409/0001-00');
 eq('valor estranho volta como veio', C.fmtCNPJ('123'), '123');
+
+console.log('Telefone do vendedor formatado:');
+eq('celular com 11 dígitos', C.fmtFone('54981279282'), '(54) 98127-9282');
+eq('fixo com 10 dígitos', C.fmtFone('5433121234'), '(54) 3312-1234');
+eq('com o 55 do país na frente', C.fmtFone('5554981279282'), '(54) 98127-9282');
+eq('com o 55 e fixo', C.fmtFone('555433121234'), '(54) 3312-1234');
+eq('já digitado com máscara', C.fmtFone('(54) 98127-9282'), '(54) 98127-9282');
+eq('digitado com +55 e espaços', C.fmtFone('+55 54 98127-9282'), '(54) 98127-9282');
+eq('celular sem DDD', C.fmtFone('981279282'), '98127-9282');
+eq('fixo sem DDD', C.fmtFone('33121234'), '3312-1234');
+eq('vazio continua vazio', C.fmtFone(''), '');
+eq('nulo continua vazio', C.fmtFone(null), '');
+eq('coisa estranha volta como veio', C.fmtFone('ramal 22'), 'ramal 22');
+eq('número curto demais não é mexido', C.fmtFone('123'), '123');
+eq('pega do campo contato do vendedor',
+  C.foneDoRep({ nome: 'Gustavo', contato: '54981279282' }), '(54) 98127-9282');
+eq('cai para telefone quando não tem contato',
+  C.foneDoRep({ telefone: '5433121234' }), '(54) 3312-1234');
+eq('cai para celular quando não tem os outros',
+  C.foneDoRep({ celular: '54981279282' }), '(54) 98127-9282');
+eq('vendedor sem telefone nenhum', C.foneDoRep({ nome: 'Guilherme' }), '');
+eq('vendedor inexistente não quebra', C.foneDoRep(null), '');
 
 console.log('Rede do cliente:');
 eq('Clamed pelo nome', C.redeDoCliente({ nome: 'Rede CLAMED PP 679 Getúlio III' }), 'Clamed');
