@@ -28,7 +28,7 @@ const seed = {
     lat: -28.2622, lng: -52.4083
   }],
   ns_c_produtos: [{
-    id: PROD_ID, codigo: '4109', nome: 'BRAG — Argolinha', variacao: null,
+    id: PROD_ID, codigo: '4109', nome: '(BRAG) BRINCO ARGOLINHA', variacao: null,
     linha: 'Argolinhas', preco_simples: 12.60, preco_lucro: 14.50,
     unid_placa_p: 48, unid_placa_g: 72, ativo: true
   }],
@@ -1673,6 +1673,11 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
     (await page5.locator('.ns-modal .card-escolha').allTextContents())
       .some(t => t.includes('Tabela São João')));
   // na São João só aparecem Brag e BRP
+  // o BRP também existe na São João: entra no catálogo deste teste
+  await page5.evaluate(() => window.NSDB.insert('produtos', {
+    id: 'prod-brp-teste', codigo: '8073', nome: '(BRP) BRINCO PEQUENO CLASSIC',
+    preco_simples: 9.5, preco_lucro: 11, unid_placa_p: 48, unid_placa_g: 72, ativo: true
+  }));
   await page5.click('text=Tabela São João');
   await page5.click('text=+ Adicionar produto');
   await page5.waitForSelector('.lista-busca .item-lista', { timeout: 5000 }).catch(() => {});
