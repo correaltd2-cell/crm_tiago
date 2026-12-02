@@ -290,7 +290,47 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
   }
 
+  // ---------- altura REAL da tela (o teclado do Android come metade dela) ----------
+  // Quando o teclado abre, o navegador NÃO muda a altura em vh: a janela
+  // continua "do mesmo tamanho" e o que estava embaixo some atrás do teclado —
+  // era por isso que o resultado da busca de produto ficava escondido.
+  // O visualViewport diz a altura que SOBRA, e é com ela que as janelas e as
+  // listas são dimensionadas (--vv). Onde ele não existe, vale 100vh e nada muda.
+  function medirTela() {
+    const vv = window.visualViewport;
+    const h = vv ? Math.round(vv.height) : Math.round(window.innerHeight || 0);
+    if (h > 0) document.documentElement.style.setProperty('--vv', h + 'px');
+    // sobra abaixo da área visível = altura do teclado (serve para empurrar o
+    // conteúdo para cima em vez de deixá-lo debaixo dele)
+    if (vv) {
+      const teclado = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty('--teclado', teclado + 'px');
+      document.documentElement.classList.toggle('com-teclado', teclado > 120);
+    }
+  }
+  function ligarMedidaDeTela() {
+    medirTela();
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', medirTela);
+      window.visualViewport.addEventListener('scroll', medirTela);
+    }
+    window.addEventListener('orientationchange', () => setTimeout(medirTela, 250));
+    window.addEventListener('resize', medirTela);
+  }
+  ligarMedidaDeTela();
+
+  // Foco que NÃO atrapalha: no celular, abrir o teclado sozinho esconde a lista
+  // de produtos atrás dele. Então só o computador recebe o foco automático; no
+  // toque o vendedor vê a lista primeiro e toca no campo quando quiser digitar.
+  const ehToque = () => (window.matchMedia && window.matchMedia('(hover: none)').matches) ||
+    ('ontouchstart' in window && Math.min(screen.width, screen.height) < 820);
+  function focoSuave(campo, ms) {
+    if (!campo || ehToque()) return;
+    setTimeout(() => { try { campo.focus(); } catch (e) { /* nada */ } }, ms == null ? 60 : ms);
+  }
+
   window.NSUI = { $, $$, el, escH, toast, modal, confirmar, dataBR, hojeISO, mesISO, baixar,
+    medirTela, ehToque, focoSuave,
     ico, icoHTML, rot, farol, farolHTML, ICONES,
     vibrar, destravarTela, compartilharArquivo, repor, piscar, texto,
     ligarVibracao(v) { vibrarLigado = v !== false; } };

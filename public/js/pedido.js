@@ -7,7 +7,9 @@
     piscar, texto } = window.NSUI;
   const C = window.NSCalc, DB = window.NSDB;
 
-  const precoDe = (p, tabela) => tabela === 'lucro' ? p.preco_lucro : p.preco_simples;
+  const precoDe = (p, tabela) => C.precoNaTabela(p, tabela);
+  // total de placas do pedido (P + G, todas as coleções, repetidas inclusive)
+  const placasDoPedido = (itens) => C.totalPlacas(itens, (id) => DB.byId('produtos', id));
   const nomeProd = (p) => p.nome + (p.variacao ? ' (' + p.variacao + ')' : '');
   // itens do pedido na ordem oficial do catálogo (placa P antes da G)
   const ordenarItensPed = (itens) => C.ordenarItens(itens, (id) => DB.byId('produtos', id));
@@ -70,10 +72,10 @@
     // ---- Passo 1: cliente (busca parcial CNPJ / nome / cidade) ----
     function passoCliente() {
       if (ped.cliente_id) return passoTabela();
-      const lista = el('div', { class: 'lista' });
+      const lista = el('div', { class: 'lista lista-busca' });
       const busca = el('input', {
         class: 'input big', placeholder: 'Buscar por CNPJ, nome ou cidade…',
-        autofocus: '', oninput: render
+        oninput: render
       });
       function render() {
         const q = busca.value.trim().toLowerCase();
@@ -96,8 +98,10 @@
         if (!cls.length) lista.appendChild(el('p', { class: 'vazio' }, 'Nenhum cliente encontrado.'));
       }
       render();
-      corpo(el('div', null, busca, lista));
-      setTimeout(() => busca.focus(), 50);
+      corpo(el('div', null, el('div', { class: 'busca-produto' }, busca), lista));
+      // no celular o teclado não sobe sozinho — a lista de clientes aparece
+      // inteira e o vendedor toca no campo quando quiser procurar
+      window.NSUI.focoSuave(busca, 50);
     }
 
     // ---- Passo 2: tabela de preço (o prazo fica para a conferência) ----
@@ -118,9 +122,13 @@
           `Este cliente é ${C.NOME_TABELA[permitidas[0]]} — definido no cadastro.`) : null,
         el('div', { class: 'col gap8 mt8' },
           permitidas.includes('simples')
-            ? btn('simples', 'Tabela Simples', 'Preços da tabela Simples para todos os itens') : null,
+            ? btn('simples', 'Tabela Simples', 'Preços da tabela Simples · comissão 10%') : null,
           permitidas.includes('lucro')
-            ? btn('lucro', 'Tabela Lucro Presumido', 'Preços Lucro Presumido para todos os itens') : null),
+            ? btn('lucro', 'Tabela Lucro Presumido', 'Preços Lucro Presumido · comissão 8,5%') : null,
+          // Tabela São João: especial, com preço próprio e só dois produtos
+          permitidas.includes('saojoao')
+            ? btn('saojoao', 'Tabela São João',
+              'Só Brag e BRP, com preço especial · comissão 8,5%') : null),
         el('button', { class: 'btn-link mt8', onclick: () => { ped.cliente_id = null; passoCliente(); } }, rot('setaEsq', 'trocar cliente'))));
     }
 
@@ -158,7 +166,8 @@
         wrap.appendChild(el('button', { class: 'btn btn-sec big mt12 w100', onclick: () => formItem(null) }, '+ Adicionar produto'));
         const totVal = el('strong', null, C.fmtMoney(tot.valor));
         wrap.appendChild(el('div', { class: 'total-bar mt12' },
-          el('span', null, `${tot.vendidas} un vendidas`), totVal));
+          el('span', null, `${tot.vendidas} un vendidas · ` +
+            C.rotuloTotalPlacas(placasDoPedido(ped.itens)).toLowerCase()), totVal));
         // transição discreta no total só quando ele realmente mudou
         if (totalAnterior != null && totalAnterior !== tot.valor) piscar(totVal);
         totalAnterior = tot.valor;
@@ -183,10 +192,14 @@
         function selecionarProduto() {
           box.innerHTML = '';
           const busca = el('input', { class: 'input big', placeholder: 'Buscar produto ou código…', oninput: rend });
-          const lista = el('div', { class: 'lista' });
+          // campo grudado no topo + lista logo abaixo: no Android o resultado
+          // cai dentro do campo de visão, acima do teclado
+          const caixaBusca = el('div', { class: 'busca-produto' }, busca);
+          const lista = el('div', { class: 'lista lista-busca' });
           function rend() {
             const q = busca.value.trim().toLowerCase();
             lista.innerHTML = '';
+            let achou = 0;
             // só produtos ATIVOS e com preço na tabela escolhida (inativos não aparecem)
             const ativos = DB.all('produtos').filter(p =>
               p.ativo !== false && String(p.ativo) !== 'false' && p.status !== 'inativo' &&
@@ -205,6 +218,7 @@
                 C.ordemProduto(a) - C.ordemProduto(b) ||
                 String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'))
               .forEach(p => {
+                achou++;
                 const preco = precoDe(p, ped.tabela);
                 const semPreco = preco == null;
                 const semUnid = p.unid_placa_p == null || p.unid_placa_g == null;
@@ -226,15 +240,32 @@
                     : `${C.rotuloSuporte(p)} P=${p.unid_placa_p}un · G=${p.unid_placa_g}un · `) +
                     (semPreco ? 'preço a cadastrar' : C.fmtMoney(preco)))));
               });
+            // a Tabela São João tem só Brag e BRP: avisa em vez de deixar vazio
+            if (!achou) lista.appendChild(el('p', { class: 'vazio' },
+              ped.tabela === 'saojoao'
+                ? 'A Tabela São João tem só Brag e BRP. Para vender outro produto, ' +
+                  'volte e escolha a Tabela Simples ou o Lucro Presumido.'
+                : 'Nenhum produto com esse nome ou código.'));
           }
           rend();
-          box.appendChild(busca); box.appendChild(lista);
-          // resultado sempre visível: rola a lista e o modal para o topo a cada busca
+          box.appendChild(caixaBusca); box.appendChild(lista);
+          // resultado sempre visível: rola a lista e o modal para o topo a cada
+          // busca e remede a tela, porque o teclado pode ter acabado de abrir
           busca.addEventListener('input', () => {
             lista.scrollTop = 0;
             if (box.parentElement) box.parentElement.scrollTop = 0;
+            window.NSUI.medirTela();
           });
-          setTimeout(() => busca.focus(), 60);
+          // ao tocar no campo o teclado sobe: remede e leva o campo para o topo
+          busca.addEventListener('focus', () => {
+            setTimeout(() => {
+              window.NSUI.medirTela();
+              if (box.parentElement) box.parentElement.scrollTop = 0;
+            }, 320);
+          });
+          // no celular NÃO abre o teclado sozinho: a lista de produtos aparece
+          // inteira primeiro e o vendedor toca no campo só se quiser procurar
+          window.NSUI.focoSuave(busca, 60);
         }
 
         function formQtde() {
@@ -365,7 +396,7 @@
             el('div', { class: 'row space gap8' },
               el('strong', { class: 'grow' }, (p.codigo ? p.codigo + ' · ' : '') + nomeProd(p)),
               el('div', { class: 'row gap4' }, btnCalc, btnPlaca)),
-            el('div', { class: 'sub' }, `Preço (${ped.tabela === 'lucro' ? 'Lucro Presumido' : 'Simples'}): ${C.fmtMoney(preco)}`),
+            el('div', { class: 'sub' }, `Preço (${C.nomeTabela(ped.tabela)}): ${C.fmtMoney(preco)}`),
             el('div', { class: 'row gap8 mt12' }, tamBtns),
             el('div', { class: 'col gap8 mt12' },
               stepper(avulso ? 'Unidades avulsas' : C.rotuloDeixadas(p) + ' (0 = só recolher)', 'placas', 0),
@@ -478,12 +509,23 @@
         el('div', { class: 'sub mt4' },
           `${cli.nome} · ${dataBR(ped.data)} · Vendedor: ${rep.nome}` +
           (C.foneDoRep(rep) ? ' (' + C.foneDoRep(rep) + ')' : '') + ' · ' +
-          `Tabela ${ped.tabela === 'lucro' ? 'Lucro Presumido' : 'Simples'}` +
+          C.nomeTabela(ped.tabela) +
           (ped.condicao_pagamento ? ' · ' + ped.condicao_pagamento : '')),
         el('div', { class: 'tabela-scroll mt8' , html:
           `<table class="tabela"><thead><tr><th>Cód</th><th>Produto</th><th>Tam</th><th>Placas</th>` +
           `<th>Coloc.</th><th>Dev.Disp</th><th>Dev.Queb</th><th>Vend.</th><th>Preço</th><th>Total</th></tr></thead>` +
           `<tbody>${linhas}</tbody></table>` }),
+        // TOTAL DE PLACAS: soma de todas as placas deixadas, P e G juntas,
+        // coleções diferentes e repetidas somando na mesma conta
+        (() => {
+          const tp = placasDoPedido(ped.itens);
+          return el('div', { class: 'placas-total mt8' },
+            el('div', { class: 'placas-total-num' }, 'TOTAL: ' + C.rotuloTotalPlacas(tp)),
+            el('div', { class: 'placas-total-det' },
+              tp.p + ' pequena(s) · ' + tp.g + ' grande(s)' +
+              (tp.temDisplay ? ' · ' + tp.displays + ' em display' : '') +
+              (tp.avulsas ? ' · ' + tp.avulsas + ' un avulsa(s), fora da conta de placas' : '')));
+        })(),
         (() => {
           const d = C.aplicarDesconto(tot.valor, ped.desconto_pct);
           return el('div', { class: 'total-bar mt8' },
@@ -592,7 +634,7 @@
       const com = C.calcComissao({
         valor: desc.liquido, clienteNovo, tabela: ped.tabela,
         pctNovo: rep.comissao_pct_novo, pctSimples: rep.comissao_pct,
-        pctLucro: rep.comissao_pct_lucro,
+        pctLucro: rep.comissao_pct_lucro, pctSaoJoao: rep.comissao_pct_saojoao,
         dataPedido: ped.data, recebimentoDias: cli.recebimento_dias || 0
       });
       // reaproveita a visita do dia só se ela ainda não carrega OUTRO pedido:
@@ -638,6 +680,8 @@
       // material deixado fica marcado na ficha (para relatórios e recolha futura)
       if (ped.deixou_display) patchCli.display_no_cliente = true;
       if (ped.material_deixado) patchCli.material_no_cliente = ped.material_deixado;
+      // atendeu, o selo de prioridade sai: ele marca quem ainda PRECISA de visita
+      if (cli.prioridade) { patchCli.prioridade = false; patchCli.prioridade_atendida_em = ped.data; }
       DB.update('clientes', cli.id, patchCli);
       DB.all('pendencias').filter(p => p.cliente_id === cli.id && !p.resolvida_em)
         .forEach(p => DB.update('pendencias', p.id, { resolvida_em: agora }));
@@ -678,7 +722,7 @@
             C.fmtCNPJ(c.cnpj_cpf))
             : el('div', { class: 'sub-aviso mt4' }, ico('alerta', 'ic-sm'), 'Sem CNPJ no cadastro'),
           el('span', { class: 'sub mt4' }, [c.cidade, c.uf].filter(Boolean).join(' - ') +
-            (p && p.tabela ? ' · Tabela ' + (p.tabela === 'lucro' ? 'Lucro Presumido' : 'Simples') : '')));
+            (p && p.tabela ? ' · ' + C.nomeTabela(p.tabela) : '')));
       };
       pintar();
       return box;
@@ -727,8 +771,9 @@
   // ============ INFORMAR QUEM RECEBEU ============
   // Registro digital do recebimento: fica gravado no pedido e pode ser
   // consultado depois. No cupom de 58 mm não sai o nome, só a confirmação.
-  function informarRecebedor(pedidoId, cliente, aoSalvar) {
+  function informarRecebedor(pedidoId, cliente, aoSalvar, aoFechar) {
     const p = DB.byId('pedidos', pedidoId) || {};
+    let salvo = false;
     const inp = el('input', {
       class: 'input big', placeholder: 'Nome de quem recebeu a mercadoria',
       value: p.assinante_nome || (cliente && cliente.contato) || ''
@@ -748,7 +793,7 @@
             assinante_nome: nome, recebido_em: new Date().toISOString()
           });
           toast('Recebimento registrado: ' + nome + '.');
-          m.fechar();
+          salvo = true; m.fechar();
           if (aoSalvar) aoSalvar();
         }
       }, rot('check', 'Salvar recebimento')),
@@ -756,11 +801,11 @@
         class: 'btn-link mt8', onclick: () => {
           DB.update('pedidos', pedidoId, { assinante_nome: null, recebido_em: null });
           toast('Registro de recebimento apagado.');
-          m.fechar();
+          salvo = true; m.fechar();
           if (aoSalvar) aoSalvar();
         }
       }, 'apagar o registro') : null),
-      { titulo: 'Informar quem recebeu' });
+      { titulo: 'Informar quem recebeu', onClose: () => { if (!salvo && aoFechar) aoFechar(); } });
     setTimeout(() => inp.focus(), 60);
   }
 
@@ -902,13 +947,18 @@
     }) });
     (function pintarBotaoRecebeu() {
       const nome = (p.assinante_nome || '').trim();
-      btnRecebeu.className = 'btn big btn-sec' + (nome ? ' recebido-ok' : '');
+      // assinatura já coletada e nome ainda em branco = é ESTE o próximo passo:
+      // o botão vem destacado para ninguém tocar na prancheta por engano
+      const aVez = !nome && !!p.assinatura;
+      btnRecebeu.className = 'btn big' + (nome ? ' btn-sec recebido-ok' : (aVez ? ' btn-recebeu-vez' : ' btn-sec'));
       btnRecebeu.replaceChildren(
-        ico(nome ? 'checkCirculo' : 'assinatura'),
+        ico(nome ? 'checkCirculo' : 'usuario'),
         el('span', null, nome ? 'Recebido por: ' + nome : 'Informar quem recebeu'));
     })();
 
-    const btnAssinar = el('button', { onclick: () => {
+    // abre a prancheta de assinatura e, assim que ela entra no pedido, emenda
+    // direto no passo seguinte: informar quem recebeu
+    function assinarAgora() {
       const atual = DB.byId('pedidos', pedidoId) || p;
       coletarAssinatura({
         nome: atual.assinante_nome || cli.contato || '',
@@ -917,9 +967,30 @@
           DB.update('pedidos', pedidoId, { assinatura: png, assinado_em: new Date().toISOString() });
           toast('Assinatura salva no pedido.');
           mAbrir.fechar();
-          abrir(pedidoId);
+          // passo 3 do processo: quem recebeu. Só puxa sozinho se o nome ainda
+          // não foi informado — a assinatura coletada nunca se perde, e saindo
+          // da janela do nome o pedido reabre igual.
+          const depois = DB.byId('pedidos', pedidoId) || {};
+          if ((depois.assinante_nome || '').trim()) abrir(pedidoId);
+          else informarRecebedor(pedidoId, cli, () => abrir(pedidoId), () => abrir(pedidoId));
         }
       });
+    }
+    const btnAssinar = el('button', { onclick: async () => {
+      const atual = DB.byId('pedidos', pedidoId) || p;
+      // A assinatura JÁ COLETADA não é refeita num toque: um encostão no botão
+      // mandava o vendedor de volta para a prancheta no meio do fechamento.
+      if (atual.assinatura) {
+        const refazer = await confirmar(
+          'A assinatura deste pedido já foi coletada. Quer coletar de novo?', {
+            titulo: 'Assinatura já coletada',
+            detalhe: 'Só precisa refazer se a assinatura saiu errada. ' +
+              'Para informar quem recebeu, use o botão "Informar quem recebeu".',
+            ok: 'Coletar de novo', cancelar: 'Deixar como está'
+          });
+        if (!refazer) return;
+      }
+      assinarAgora();
     } });
     (function pintarBotaoAssinar() {
       const temAss = !!p.assinatura;
@@ -974,9 +1045,11 @@
       (p.observacoes || '').trim() ? el('button', {
         class: 'btn big btn-obs', onclick: () => verObservacao(p)
       }, el('span', { class: 'obs-emoji' }, '⚠️'), el('span', null, 'Ver observação do pedido')) : null,
-      // ÚLTIMO passo do processo: a assinatura. Fica por último e bem destacada.
-      btnRecebeu,
-      btnAssinar);
+      // A ordem na tela é a ordem do processo: primeiro a assinatura de quem
+      // recebeu, depois o nome dessa pessoa. Invertido, o vendedor tocava na
+      // prancheta quando queria era escrever o nome.
+      btnAssinar,
+      btnRecebeu);
 
     const linhas = itens.map(it => {
       const pr = DB.byId('produtos', it.produto_id) || {};
@@ -992,7 +1065,7 @@
           : 'Pedido concluído! Falta só coletar a assinatura, no botão roxo lá embaixo.') : null,
       el('div', { class: 'sub' }, `Pedido nº ${p.numero || 'PENDENTE (aguardando sync)'} · ${dataBR(p.data_pedido)} · ` +
         (Number(p.total_valor) < 0 ? 'CRÉDITO · ' : '') +
-        `${p.status.toUpperCase()} · Tabela ${p.tabela === 'lucro' ? 'Lucro Presumido' : 'Simples'}` +
+        `${p.status.toUpperCase()} · ${C.nomeTabela(p.tabela)}` +
         (p.condicao_pagamento ? ' · ' + p.condicao_pagamento : '')),
       (() => {
         const rp = DB.byId('representantes', p.representante_id) || {};
@@ -1008,6 +1081,15 @@
         'Subtotal ' + C.fmtMoney(Number(p.total_bruto || 0)) +
         ' · desconto de ' + C.fmtPct(Number(p.desconto_pct)) +
         ' (−' + C.fmtMoney(Number(p.desconto_valor || 0)) + ')') : null,
+      (() => {
+        const tp = placasDoPedido(itens);
+        return el('div', { class: 'placas-total mt8' },
+          el('div', { class: 'placas-total-num' }, 'TOTAL: ' + C.rotuloTotalPlacas(tp)),
+          el('div', { class: 'placas-total-det' },
+            tp.p + ' pequena(s) · ' + tp.g + ' grande(s)' +
+            (tp.temDisplay ? ' · ' + tp.displays + ' em display' : '') +
+            (tp.avulsas ? ' · ' + tp.avulsas + ' un avulsa(s), fora da conta de placas' : '')));
+      })(),
       el('div', { class: 'total-bar mt8' },
         el('span', null, Number(p.total_valor) < 0
           ? `crédito do cliente (${p.total_unid_vendidas} un líquidas)`

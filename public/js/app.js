@@ -400,17 +400,43 @@
     if (!iso) return null;
     return Math.round((new Date(hojeISO() + 'T12:00:00') - new Date(String(iso).slice(0, 10) + 'T12:00:00')) / 86400000);
   }
-  // dias sem pedido: usa o último pedido; se nunca houve, o valor trazido da listagem
+  // ════════ VISITA NÃO É VENDA ════════
+  // São dois relógios diferentes e o sistema conta os dois separados:
+  //   ATENDIMENTO → última VISITA (teve pedido ou não)
+  //   COMPRAS     → último PEDIDO de verdade
+  // Cliente visitado ontem está EM DIA no atendimento mesmo que não compre há
+  // 900 dias; e continua aparecendo como "900 dias sem pedido" nas compras.
+  // Uma visita sem pedido atualiza só a visita e não encosta no histórico de
+  // compras — é essa separação que faz o vendedor não perder viagem indo de
+  // novo num cliente que ele acabou de atender.
+
+  // dias sem PEDIDO. Sem pedido nenhum, vale a referência informada à mão no
+  // cadastro (para cliente novo ou histórico que não veio na migração) e, por
+  // último, o número que veio na listagem original.
   function diasSemPedido(c) {
     const d = diasEntre(c.ultimo_pedido_em);
     if (d != null) return d;
+    // referência informada à mão: NÃO é venda, é só ponto de partida
+    const dRef = diasEntre(c.ref_ultimo_pedido_em);
+    if (dRef != null) return dRef;
+    if (c.ref_dias_sem_pedido != null)
+      return Number(c.ref_dias_sem_pedido) + (diasEntre(c.ref_informada_em) || 0);
     if (c.seed_dias_sem_pedido != null)
       return Number(c.seed_dias_sem_pedido) + (diasEntre(c.seed_data_referencia) || 0);
     return 9999;
   }
+  // data do último ATENDIMENTO = o evento mais recente entre visita e pedido
+  // (não dá para vender sem ter ido lá, então o pedido também é atendimento)
+  function ultimoAtendimentoEm(c) {
+    const v = c && c.ultima_visita_em ? String(c.ultima_visita_em).slice(0, 10) : null;
+    const p = c && c.ultimo_pedido_em ? String(c.ultimo_pedido_em).slice(0, 10) : null;
+    if (v && p) return v > p ? v : p;
+    return v || p || null;
+  }
+  // dias sem ATENDIMENTO. Não cai no "dias sem pedido": são contas diferentes.
   function diasSemAtendimento(c) {
-    const d = diasEntre(c.ultima_visita_em);
-    return d != null ? d : diasSemPedido(c);
+    const d = diasEntre(ultimoAtendimentoEm(c));
+    return d != null ? d : 9999;
   }
   // texto amigável (9999 = nunca comprou/visitou)
   const txtDias = (n, oque) => n >= 9999 ? 'sem ' + oque + ' registrado' : n + 'd sem ' + oque;
@@ -905,14 +931,16 @@
   function telaCriarRota(rep) {
     const wrap = el('div');
     const m = modal(wrap, { titulo: 'Rota de ' + diaRota, full: true });
-    const f = { busca: '', cidade: '', regiao: '', classe: '', semPedido: '', semVisita: '', tipo: 'todos' };
+    const f = { busca: '', cidade: '', rota: '', classe: '', semPedido: '', semVisita: '', tipo: 'todos' };
     render();
 
     function render() {
       wrap.innerHTML = '';
       const disponiveis = clientesDoRep(rep.id).filter(c => c.status !== 'inativo' && !rotaDiaDe(c, rep.id));
-      const cidades = Array.from(new Set(disponiveis.map(c => c.cidade).filter(Boolean))).sort();
-      const regioes = Array.from(new Set(disponiveis.map(c => c.regiao || C.regiaoDoCliente(c)).filter(Boolean))).sort();
+      const cidades = Array.from(new Set(disponiveis.map(c => (c.cidade || '').trim()).filter(Boolean)))
+        .sort((x, y) => x.localeCompare(y, 'pt-BR'));
+      // as 9 rotas oficiais, só as que têm cliente para atender
+      const rotas = C.ROTAS_NOMES.filter(n => disponiveis.some(c => C.rotaDoCliente(c) === n));
 
       const naRota = clientesDaRota(rep.id, diaRota);
       wrap.appendChild(el('div', { class: 'total-bar' },
@@ -931,8 +959,8 @@
       };
       wrap.appendChild(inBusca);
       wrap.appendChild(el('div', { class: 'row gap8 mt8' },
-        sel('cidade', 'Todas as cidades', cidades),
-        sel('regiao', 'Todas as regiões', regioes)));
+        sel('rota', 'Todas as rotas', rotas),
+        sel('cidade', 'Todas as cidades', cidades)));
       wrap.appendChild(el('div', { class: 'row gap8 mt8' },
         sel('classe', 'Todas as prioridades', [{ v: 'A', t: 'Classe A' }, { v: 'B', t: 'Classe B' }, { v: 'C', t: 'Classe C' }]),
         sel('semPedido', 'Dias sem pedido', [{ v: '30', t: '30+ dias' }, { v: '45', t: '45+ dias' }, { v: '60', t: '60+ dias' }, { v: '90', t: '90+ dias' }, { v: '180', t: '180+ dias' }])));
@@ -972,8 +1000,8 @@
           (c.razao_social || '').toLowerCase().includes(q) ||
           (c.cidade || '').toLowerCase().includes(q) ||
           (qNum && (c.cnpj_cpf || '').replace(/\D/g, '').includes(qNum)));
-        if (f.cidade) cls = cls.filter(c => c.cidade === f.cidade);
-        if (f.regiao) cls = cls.filter(c => (c.regiao || C.regiaoDoCliente(c)) === f.regiao);
+        if (f.cidade) cls = cls.filter(c => (c.cidade || '').trim() === f.cidade);
+        if (f.rota) cls = cls.filter(c => C.rotaDoCliente(c) === f.rota);
         if (f.classe) cls = cls.filter(c => (c.classe || 'A') === f.classe);
         if (f.semPedido) cls = cls.filter(c => diasSemPedido(c) >= Number(f.semPedido));
         if (f.semVisita) cls = cls.filter(c => diasSemAtendimento(c) >= Number(f.semVisita));
@@ -997,9 +1025,11 @@
                 ehPrioritario(c) ? el('span', { class: 'badge prioritario' }, ico('estrela', 'ic-sm'), 'PRIORIDADE') : null,
                 ehProspec(c) ? el('span', { class: 'badge prospec' }, 'PROSPECÇÃO') : null) : null,
               c.cnpj_cpf ? el('div', { class: 'sub' }, 'CNPJ ' + C.fmtCNPJ(c.cnpj_cpf)) : null,
-              el('div', { class: 'sub' }, [c.endereco, c.cidade, c.uf].filter(Boolean).join(' · ')),
+              (c.razao_social && c.razao_social !== nomeExib(c))
+              ? el('div', { class: 'sub razao' }, c.razao_social) : null,
+            el('div', { class: 'sub' }, [c.endereco, c.cidade, c.uf].filter(Boolean).join(' · ')),
               el('div', { class: 'sub' }, farol(st.k), st.rot),
-              el('div', { class: 'sub' }, (c.regiao || C.regiaoDoCliente(c) || 'sem região') +
+              el('div', { class: 'sub' }, (C.rotaDoCliente(c) || 'cidade fora das rotas') +
                 ' · Classe ' + (c.classe || 'B') +
                 ' · ' + txtDias(diasSemPedido(c), 'pedido') + ' · ' + txtDias(diasSemAtendimento(c), 'visita'))),
             el('div', { class: 'row gap8 mt8' },
@@ -1088,10 +1118,116 @@
     nav('hoje');
   }
 
+  // ════════ PAINEL: ATENDIMENTO × COMPRAS ════════
+  // As duas informações lado a lado, sem chance de confundir uma com a outra.
+  // Exemplo real: 900 dias sem comprar e visitado há 5 dias →
+  //   Último pedido: há 900 dias · Última visita: há 5 dias
+  //   Atendimento: EM DIA     · Compras: SEM PEDIDO HÁ 900 DIAS
+  function painelAtendimento(c, aoMudar) {
+    const at = statusCliente(c, hojeISO(), Number(DB.config('alerta_vencendo_dias', 7)));
+    const cp = statusCompras(c);
+    const dVis = diasSemAtendimento(c);
+    const dPed = diasSemPedido(c);
+    const refManual = !c.ultimo_pedido_em &&
+      (c.ref_ultimo_pedido_em || c.ref_dias_sem_pedido != null);
+    const linha = (rot, valor, extra) => el('div', { class: 'row space ac-linha' },
+      el('span', { class: 'ac-rot' }, rot),
+      el('span', { class: 'ac-val' }, valor, extra ? el('span', { class: 'ac-extra' }, extra) : null));
+    return el('div', { class: 'ac-painel mt8' },
+      el('div', { class: 'ac-tit' }, 'Atendimento e compras'),
+      linha('Última visita', dataBR(c.ultima_visita_em) || '—',
+        dVis >= 9999 ? null : ' · há ' + dVis + 'd'),
+      linha('Último pedido',
+        (c.ultimo_pedido_em ? dataBR(c.ultimo_pedido_em)
+          : (c.ref_ultimo_pedido_em ? dataBR(c.ref_ultimo_pedido_em) : '—')),
+        dPed >= 9999 ? null : ' · há ' + dPed + 'd' + (refManual ? ' (referência)' : '')),
+      el('div', { class: 'row gap8 mt8' },
+        el('span', { class: 'selo-ac ' + at.k }, farol(at.k),
+          at.k === 'verde' ? 'ATENDIMENTO EM DIA'
+            : at.k === 'amarelo' ? 'ATENDIMENTO VENCENDO'
+              : at.k === 'vermelho' ? 'ATENDIMENTO ATRASADO' : 'SEM VISITA REGISTRADA')),
+      el('div', { class: 'row gap8 mt4' },
+        el('span', { class: 'selo-ac compras ' + cp.k },
+          cp.k === 'cinza' ? 'NUNCA COMPROU' : cp.rot.toUpperCase())),
+      el('p', { class: 'ac-nota' },
+        'Visita não é venda: visitar sem pedido atualiza o atendimento e não mexe ' +
+        'no histórico de compras.'),
+      el('button', {
+        class: 'btn-mini mt8', onclick: () => refUltimoPedido(c, aoMudar)
+      }, rot('calendario', c.ultimo_pedido_em
+        ? 'Informar referência de pedido' : 'Informar último pedido (referência)')));
+  }
+
+  // 11.6 — referência do último pedido informada À MÃO.
+  // Serve para cliente novo ou para histórico que não veio na migração. NÃO
+  // registra venda nenhuma: só dá um ponto de partida para o acompanhamento, e
+  // some assim que existir um pedido de verdade no sistema.
+  function refUltimoPedido(c, aoSalvar) {
+    const dataIn = el('input', { class: 'input big', type: 'date',
+      value: c.ref_ultimo_pedido_em || '' });
+    const diasIn = el('input', { class: 'input big', type: 'number', inputmode: 'numeric',
+      min: '0', placeholder: 'ex.: 60', value: c.ref_dias_sem_pedido != null ? String(c.ref_dias_sem_pedido) : '' });
+    // mexeu num, limpa o outro: as duas formas dizem a mesma coisa
+    dataIn.oninput = () => { if (dataIn.value) diasIn.value = ''; };
+    diasIn.oninput = () => { if (diasIn.value) dataIn.value = ''; };
+    const m = modal(el('div', null,
+      el('p', { class: 'sub' }, 'Cliente: ' + nomeExib(c)),
+      c.ultimo_pedido_em ? el('div', { class: 'aviso mt8' }, ico('alerta', 'ic-sm'),
+        ' Este cliente já tem pedido no sistema (' + dataBR(c.ultimo_pedido_em) +
+        '). Enquanto existir pedido de verdade, é ele que vale — a referência ' +
+        'fica guardada só para quando não houver.') : null,
+      el('label', { class: 'campo mt8' },
+        el('span', { class: 'sub' }, 'Data do último pedido'), dataIn),
+      el('div', { class: 'sub c mt8' }, 'ou'),
+      el('label', { class: 'campo mt8' },
+        el('span', { class: 'sub' }, 'Quantos dias sem pedido (hoje)'), diasIn),
+      el('p', { class: 'campo-box-ajuda mt8' },
+        'Isto NÃO lança venda, não entra na meta e não aparece no histórico de ' +
+        'pedidos. É só a referência de quando ele comprou pela última vez, para ' +
+        'o acompanhamento começar de algum lugar.'),
+      el('button', {
+        class: 'btn big w100 mt12', onclick: () => {
+          const corpo = { ref_ultimo_pedido_em: null, ref_dias_sem_pedido: null, ref_informada_em: null };
+          if (dataIn.value && /^\d{4}-\d{2}-\d{2}$/.test(dataIn.value)) {
+            if (dataIn.value > hojeISO()) return toast('A data não pode ser no futuro.', 'erro');
+            corpo.ref_ultimo_pedido_em = dataIn.value;
+            corpo.ref_informada_em = hojeISO();
+          } else if (diasIn.value !== '' && Number(diasIn.value) >= 0) {
+            corpo.ref_dias_sem_pedido = Math.round(Number(diasIn.value));
+            corpo.ref_informada_em = hojeISO();
+          } else {
+            return toast('Informe a data ou a quantidade de dias.', 'erro');
+          }
+          DB.update('clientes', c.id, corpo);
+          toast('Referência de último pedido salva (não é venda).');
+          m.fechar();
+          if (aoSalvar) aoSalvar();
+        }
+      }, rot('salvar', 'Salvar referência')),
+      (c.ref_ultimo_pedido_em || c.ref_dias_sem_pedido != null) ? el('button', {
+        class: 'btn-link mt8', onclick: () => {
+          DB.update('clientes', c.id, { ref_ultimo_pedido_em: null, ref_dias_sem_pedido: null, ref_informada_em: null });
+          toast('Referência apagada.');
+          m.fechar();
+          if (aoSalvar) aoSalvar();
+        }
+      }, 'apagar a referência') : null),
+      { titulo: 'Referência do último pedido' });
+  }
+
   function espelharVisitaLocal(c) {
     const d = new Date(hojeISO() + 'T12:00:00');
     d.setDate(d.getDate() + cicloDoCliente(c));
-    DB.update('clientes', c.id, { ultima_visita_em: hojeISO(), proxima_visita_prevista: d.toISOString().slice(0, 10) });
+    // O selo de PRIORIDADE marca quem ainda PRECISA de atendimento. Atendeu,
+    // o selo sai — mesmo que a visita não tenha virado pedido. Senão a lista de
+    // prioritários nunca esvazia e deixa de servir para alguma coisa.
+    const corpo = { ultima_visita_em: hojeISO(), proxima_visita_prevista: d.toISOString().slice(0, 10) };
+    if (c.prioridade) {
+      corpo.prioridade = false;
+      corpo.prioridade_atendida_em = hojeISO();
+      toast('Prioridade de ' + nomeExib(c) + ' baixada: cliente atendido.');
+    }
+    DB.update('clientes', c.id, corpo);
     DB.all('pendencias').filter(p => p.cliente_id === c.id && !p.resolvida_em)
       .forEach(p => DB.update('pendencias', p.id, { resolvida_em: new Date().toISOString() }));
   }
@@ -1104,7 +1240,7 @@
     const c = DB.byId('clientes', clienteId);
     if (!c) return;
     const freq = freqDaClasse(cl);
-    const base = c.ultima_visita_em || c.ultimo_pedido_em;
+    const base = ultimoAtendimentoEm(c);
     let prox = c.proxima_visita_prevista;
     if (base) {
       const d = new Date(base + 'T12:00:00'); d.setDate(d.getDate() + freq);
@@ -1118,12 +1254,22 @@
     const c = DB.byId('clientes', clienteId);
     if (!c) return;
     const vs = DB.all('visitas').filter(v => v.cliente_id === clienteId && v.realizada);
-    const ult = vs.reduce((m, v) => (v.data_visita > m ? v.data_visita : m), '') || null;
+    const maior = (a, b2) => (!a ? b2 : (!b2 ? a : (a > b2 ? a : b2)));
+    const ultVis = vs.reduce((m, v) => (v.data_visita > m ? v.data_visita : m), '') || null;
     const ultPed = vs.filter(v => v.fez_pedido && Number(v.valor_pedido) > 0)
       .reduce((m, v) => (v.data_visita > m ? v.data_visita : m), '') || null;
+    // O recálculo só AVANÇA as datas; nunca apaga o que já estava lá. Antes ele
+    // regravava tudo a partir da tabela de visitas: cliente cujo histórico veio
+    // da migração (sem linha de visita) perdia a data do último pedido.
+    const ult = maior(ultVis, c.ultima_visita_em || null);
+    const ped = maior(ultPed, c.ultimo_pedido_em || null);
     let prox = null;
-    if (ult) { const d = new Date(ult + 'T12:00:00'); d.setDate(d.getDate() + cicloDoCliente(c)); prox = d.toISOString().slice(0, 10); }
-    DB.update('clientes', clienteId, { ultima_visita_em: ult, ultimo_pedido_em: ultPed, proxima_visita_prevista: prox });
+    const base = maior(ult, ped);
+    if (base) { const d = new Date(base + 'T12:00:00'); d.setDate(d.getDate() + cicloDoCliente(c)); prox = d.toISOString().slice(0, 10); }
+    const corpo = { ultima_visita_em: ult, ultimo_pedido_em: ped, proxima_visita_prevista: prox };
+    // visitou hoje = foi atendido: o selo de prioridade sai
+    if (c.prioridade && ult === hojeISO()) { corpo.prioridade = false; corpo.prioridade_atendida_em = ult; }
+    DB.update('clientes', clienteId, corpo);
   }
 
   function notasDoCliente(clienteId) {
@@ -1263,24 +1409,35 @@
   // é recalculada a partir da última visita/pedido, então mudar a classe do cliente
   // muda o farol na hora, sem precisar mexer em cada cadastro.
   function proximaVisitaDe(c) {
-    const base = c.ultima_visita_em || c.ultimo_pedido_em;
+    const base = ultimoAtendimentoEm(c);
     if (!base) return c.proxima_visita_prevista || null;
     const d = new Date(base + 'T12:00:00');
     d.setDate(d.getDate() + cicloDoCliente(c));
     return d.toISOString().slice(0, 10);
   }
-  // O FAROL é contado pelos DIAS SEM PEDIDO, não pelos dias de atraso da visita.
-  // Numa consignação quem repõe a mercadoria é o PEDIDO: visitar e sair sem
-  // pedido não abastece a farmácia, então o relógio continua correndo.
-  // Vermelho = passou do ciclo da classe (A 45 · B 60 · C 90 · D 120) sem comprar.
+  // O FAROL é o do ATENDIMENTO: conta a partir da ÚLTIMA VISITA, não da última
+  // compra. Cliente visitado dentro do ciclo da classe está EM DIA, mesmo que
+  // não tenha comprado nada na visita — ele já foi atendido, e mandar o vendedor
+  // de novo lá é perder viagem. O tempo sem comprar continua aparecendo, mas
+  // como OUTRA informação (statusCompras), que não pinta este farol.
+  // Vermelho = passou do ciclo da classe (A 45 · B 60 · C 90 · D 120) sem visita.
   function statusCliente(c, hoje, avisoDias) {
-    const dias = diasSemPedido(c);
-    if (dias >= 9999) return { k: 'cinza', rot: 'nunca comprou', ordem: 3, sub: 9e9 };
+    const dias = diasSemAtendimento(c);
+    if (dias >= 9999) return { k: 'cinza', rot: 'sem visita registrada', ordem: 3, sub: 9e9 };
     const ciclo = cicloDoCliente(c);
     const falta = ciclo - dias;        // quanto ainda falta para fechar o ciclo
-    if (falta < 0) return { k: 'vermelho', rot: dias + 'd sem pedido', ordem: 0, sub: falta };
+    if (falta < 0) return { k: 'vermelho', rot: dias + 'd sem visita', ordem: 0, sub: falta };
     if (falta <= avisoDias) return { k: 'amarelo', rot: 'vence em ' + falta + 'd', ordem: 1, sub: falta };
-    return { k: 'verde', rot: 'em dia · ' + dias + 'd sem pedido', ordem: 2, sub: falta };
+    return { k: 'verde', rot: 'em dia · visitado há ' + dias + 'd', ordem: 2, sub: falta };
+  }
+  // Situação de COMPRAS: é outra conta e nunca se mistura com o atendimento.
+  // Serve para o vendedor ver quem está sendo visitado mas não compra.
+  function statusCompras(c) {
+    const dias = diasSemPedido(c);
+    if (dias >= 9999) return { k: 'cinza', rot: 'nunca comprou', dias };
+    const ciclo = cicloDoCliente(c);
+    if (dias > ciclo) return { k: 'vermelho', rot: 'sem pedido há ' + dias + 'd', dias };
+    return { k: 'verde', rot: 'comprou há ' + dias + 'd', dias };
   }
 
   // ================= FILTROS CENTRALIZADOS =================
@@ -1288,6 +1445,9 @@
   // botão "Filtros" que abre um painel com tudo, e uma linha de etiquetas
   // mostrando o que está ligado (cada etiqueta sai com um toque).
   const FILTROS_CLIENTES = [
+    // cidade e rota vêm da base na hora de abrir o painel (como o mês dos pedidos)
+    { k: 'rota', rotulo: 'Rota', padrao: 'todos', opcoes: [] },
+    { k: 'cidade', rotulo: 'Cidade', padrao: 'todos', opcoes: [] },
     { k: 'tipo', rotulo: 'Tipo de cadastro', padrao: 'todos', opcoes: [
       ['todos', 'Todos'], ['clientes', 'Só clientes'], ['prospec', 'Só prospecções'] ] },
     { k: 'prioridade', rotulo: 'Prioridade', padrao: 'todos', opcoes: [
@@ -1316,7 +1476,8 @@
       ['todos', 'Todos'], ['pendente', 'Falta faturar'], ['sim', 'Já faturado'] ] },
     { k: 'mes', rotulo: 'Mês do pedido', padrao: 'todos', opcoes: [] }, // preenchido na hora
     { k: 'tabela', rotulo: 'Tabela de preço', padrao: 'todos', opcoes: [
-      ['todos', 'Todas'], ['simples', 'Simples'], ['lucro', 'Lucro Presumido'] ] },
+      ['todos', 'Todas'], ['simples', 'Simples'], ['lucro', 'Lucro Presumido'],
+      ['saojoao', 'São João'] ] },
     { k: 'obs', rotulo: 'Observação', padrao: 'todos', opcoes: [
       ['todos', 'Todos'], ['sim', 'Só com observação'] ] },
     { k: 'recebimento', rotulo: 'Registro de recebimento', padrao: 'todos', opcoes: [
@@ -1431,6 +1592,21 @@
       el('h2', null, 'Clientes'),
       el('button', { class: 'btn-mini', onclick: () => novaProspeccao(render) },
         rot('mais', 'Prospecção'))));
+    // ROTA e CIDADE: as rotas são as 9 oficiais (por cidade) e a lista de
+    // cidades sai do cadastro, então só aparece cidade que realmente existe.
+    const baseFiltro = clientesDoRep(repId);
+    const defRota = FILTROS_CLIENTES.find(d => d.k === 'rota');
+    const rotasComCliente = C.ROTAS_NOMES.filter(n => baseFiltro.some(c => C.rotaDoCliente(c) === n));
+    const semRota = baseFiltro.some(c => !C.rotaDoCliente(c));
+    defRota.opcoes = [['todos', 'Todas as rotas']]
+      .concat(rotasComCliente.map(n => [n, n]))
+      .concat(semRota ? [['sem', 'Cidade fora das rotas']] : []);
+    const defCidade = FILTROS_CLIENTES.find(d => d.k === 'cidade');
+    defCidade.opcoes = [['todos', 'Todas as cidades']].concat(
+      Array.from(new Set(baseFiltro.map(c => (c.cidade || '').trim()).filter(Boolean)))
+        .sort((x, y) => x.localeCompare(y, 'pt-BR'))
+        .map(cid => [cid, cid]));
+
     view.appendChild(el('div', { class: 'mt8' }, busca));
     view.appendChild(barraFiltros(FILTROS_CLIENTES, fClientes, render));
     view.appendChild(resumo);
@@ -1461,6 +1637,12 @@
           if (f.potencial === 'sem') { if (pot) return false; }
           else if (pot !== f.potencial) return false;
         }
+        if (f.rota !== 'todos') {
+          const r = C.rotaDoCliente(c);
+          if (f.rota === 'sem') { if (r) return false; }
+          else if (r !== f.rota) return false;
+        }
+        if (f.cidade !== 'todos' && (c.cidade || '').trim() !== f.cidade) return false;
         if (f.classe !== 'todos' && C.classeDe(c) !== f.classe) return false;
         if (f.status !== 'todos' && st.k !== f.status) return false;
         if (f.semVisita !== 'todos' && diasSemAtendimento(c) < Number(f.semVisita)) return false;
@@ -1496,6 +1678,10 @@
               el('span', { class: 'cnpj-rot' },
                 String(c.cnpj_cpf).replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ'),
               C.fmtCNPJ(c.cnpj_cpf)) : null,
+            // razão social ao lado do nome de uso: dá para conferir a empresa
+            // certa sem abrir o cadastro
+            (c.razao_social && c.razao_social !== nomeExib(c))
+              ? el('div', { class: 'sub razao' }, c.razao_social) : null,
             faixaUltimoPedido(c),
             (ehProspec(c) || ehPrioritario(c) || pot) ? el('div', { class: 'row gap8 mt4 selos' },
               ehProspec(c) ? el('span', { class: 'badge prospec' }, 'PROSPECÇÃO') : null,
@@ -1505,6 +1691,7 @@
             el('span', { class: 'sub mt4' },
               'Classe ' + C.classeDe(c) + ' · ' + cicloDoCliente(c) + ' dias · ' +
               [c.cidade, c.uf].filter(Boolean).join(' - ') +
+              (C.rotaDoCliente(c) ? ' · ' + C.rotaDoCliente(c) : '') +
               (c.rede ? ' · ' + c.rede : ''))),
           el('div', { class: 'row gap8 mt8' },
             botaoMaps(c),
@@ -1572,8 +1759,13 @@
         ' · Prazo: ' + (c.condicao_pagamento_padrao || 'a definir no 1º pedido') +
         ' · Tabela: ' + (C.tabelaPermitida(c) === 'ambas'
           ? 'Simples ou Lucro Presumido' : 'somente ' + C.NOME_TABELA[C.tabelaPermitida(c)])),
+      painelAtendimento(c, () => {
+        document.querySelectorAll('.ns-overlay').forEach(o => o.remove()); fichaCliente(id);
+      }),
       ehPrioritario(c) ? el('div', { class: 'mt8' },
         el('span', { class: 'badge prioritario' }, ico('estrela', 'ic-sm'), 'CLIENTE PRIORITÁRIO')) : null,
+      c.prioridade_atendida_em ? el('div', { class: 'sub mt4' },
+        'Prioridade baixada em ' + dataBR(c.prioridade_atendida_em) + ' (cliente atendido).') : null,
       ehProspec(c) ? el('div', { class: 'mt8' },
         el('span', { class: 'badge prospec' }, 'PROSPECÇÃO — ainda não é cliente'),
         el('button', { class: 'btn w100 mt8', onclick: () => transformarEmCliente(id, () => {
@@ -1631,7 +1823,8 @@
             toast(`Classe ${cl}: visita a cada ${freq} dias desde a última visita.`);
           }
         }, 'Classe ' + cl + ' · ' + freqDaClasse(cl) + 'd')),
-        el('span', { class: 'badge' }, ico('pin', 'ic-sm'), c.regiao || C.regiaoDoCliente(c) || 'sem região')),
+        el('span', { class: 'badge' }, ico('pin', 'ic-sm'),
+          C.rotaDoCliente(c) || 'cidade fora das rotas')),
 
       el('div', { class: 'sub mt4' },
         `Classe ${C.classeDe(c)} = visita a cada ${cicloDoCliente(c)} dias · última: ` +
@@ -1855,7 +2048,7 @@
                 String(cli.cnpj_cpf).replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ'),
               C.fmtCNPJ(cli.cnpj_cpf)) : null,
             el('span', { class: 'sub mt4' }, dataBR(p.data_pedido) + ' · ' +
-              (p.tabela === 'lucro' ? 'Lucro Presumido' : 'Simples') +
+              C.nomeTabela(p.tabela) +
               ' · ' + p.total_unid_vendidas + ' un' +
               (p.assinante_nome ? ' · recebido por ' + p.assinante_nome : '')),
             // na carteira compartilhada o histórico é da equipe: diz quem vendeu
@@ -2176,8 +2369,6 @@
   // dois saberem quanto falta para fechar o mês JUNTOS.
   function placarEquipe(mes, dia) {
     dia = dia || hojeISO();
-    const vendedores = DB.all('representantes')
-      .filter(r => r.papel === 'vendedor' && r.ativo !== false);
     const porRep = {};
     const zero = () => ({ vendido: 0, pedidos: 0, vendidoDia: 0, pedidosDia: 0, vendidoAteOntem: 0 });
     for (const p of DB.all('pedidos')) {
@@ -2191,8 +2382,19 @@
       // base da meta do dia: tudo que foi vendido ANTES de hoje
       if ((p.data_pedido || '') < dia) r.vendidoAteOntem = C.round2(r.vendidoAteOntem + v);
     }
-    const linhas = vendedores.map(r => Object.assign({ id: r.id, nome: r.nome }, zero(), porRep[r.id] || {}))
-      .sort((a2, b2) => b2.vendido - a2.vendido);
+    // O TOTAL DA EQUIPE é a soma de TODO pedido concluído do mês, sem depender
+    // de o cadastro de vendedores estar sincronizado: antes, um aparelho com a
+    // lista desatualizada (ou com o colega marcado como inativo) simplesmente
+    // não somava os pedidos dele, e a meta do dia saía diferente em cada
+    // celular. A lista de vendedores agora só serve para dar NOME às linhas.
+    const cadastrados = DB.all('representantes')
+      .filter(r => r.papel === 'vendedor' && r.ativo !== false);
+    const ids = new Set(cadastrados.map(r => r.id));
+    for (const id of Object.keys(porRep)) ids.add(id);
+    const linhas = [...ids].map(id => {
+      const r = DB.byId('representantes', id) || {};
+      return Object.assign({ id, nome: r.nome || 'Vendedor' }, zero(), porRep[id] || {});
+    }).sort((a2, b2) => b2.vendido - a2.vendido);
     const soma = (campo) => C.round2(linhas.reduce((t, l) => t + l[campo], 0));
     const contar = (campo) => linhas.reduce((t, l) => t + l[campo], 0);
     return {
@@ -2208,19 +2410,29 @@
   // for alterada pelo gestor, aí sim o alvo do dia é refeito — senão ele ficaria
   // olhando para um número que não existe mais.
   function metaDiaCongelada(dia, metaMes, vendidoAteOntem) {
-    const chave = 'meta_dia_fixa_' + dia;
-    const salvo = DB.config(chave, null);
-    if (salvo && Number(salvo.meta_mes) === Number(metaMes) && salvo.valor != null)
-      return Number(salvo.valor);
+    // A meta do dia é SEMPRE o resultado desta conta:
+    //    (meta do mês − vendido pela equipe até ONTEM) ÷ dias úteis que faltam
+    // Como as vendas de hoje ficam de fora, o número não se mexe durante o dia.
+    // E como ele é calculado — e não guardado — os dois vendedores, com os
+    // mesmos pedidos sincronizados, veem exatamente o MESMO valor. Antes o
+    // valor era gravado por quem abria o app primeiro: o outro celular podia
+    // ter gravado outro número (com dados ainda não sincronizados) e os dois
+    // ficavam com metas diferentes nas mesmas condições.
     const r = C.metaDoDia({
       metaMes, vendidoAteOntem, hoje: dia, feriados: feriadosDe(dia),
       metaDiaManual: metaDoPeriodo('meta_dia', dia.slice(0, 7))
     });
-    DB.upsertConfig(chave, {
+    // o registro continua gravado, mas só como histórico: serve para o gestor
+    // conferir de onde saiu o número do dia, não para definir o número.
+    const chave = 'meta_dia_fixa_' + dia;
+    const salvo = DB.config(chave, null);
+    const novo = {
       valor: r.metaDia, meta_mes: Number(metaMes) || 0,
       base: C.round2(vendidoAteOntem), dias_uteis: r.uteisRestantes,
-      congelada_em: new Date().toISOString()
-    });
+      congelada_em: (salvo && salvo.congelada_em) || new Date().toISOString()
+    };
+    if (!salvo || Number(salvo.valor) !== novo.valor || Number(salvo.meta_mes) !== novo.meta_mes)
+      DB.upsertConfig(chave, novo);
     return r.metaDia;
   }
   // tudo que a meta do dia precisa, já com a equipe somada e o alvo congelado
@@ -2484,7 +2696,7 @@
       return [
         p.numero || '', dataBR(p.data_pedido), cli.nome || '',
         cli.cnpj_cpf ? C.fmtCNPJ(cli.cnpj_cpf) : '', cli.cidade || '',
-        p.tabela === 'lucro' ? 'Lucro Presumido' : 'Simples',
+        C.nomeTabela(p.tabela),
         Number(p.total_unid_vendidas || 0), Number(p.desconto_pct || 0),
         Number(p.total_valor || 0), Number(v.comissao_pct || 0), Number(v.comissao_valor || 0),
         p.condicao_pagamento || '', p.faturado_ns ? 'SIM' : 'não',
@@ -2610,6 +2822,13 @@
       const vendMesEquipe = plRel.total;
       const mt = C.calcMeta({ metaMes, hoje: ref, vendidoMes: vendMesEquipe,
         metaDiaManual, feriados: feriadosExtra() });
+      // A META DO DIA é UMA SÓ no sistema inteiro. Esta tela calculava a dela
+      // por fora, com as vendas de HOJE dentro da conta: o número mudava a cada
+      // pedido e não batia com o do painel. Agora ela usa a mesma meta da
+      // equipe que o painel usa — mesma conta, mesmo número, nos dois celulares.
+      const eqRel = metaDoDiaEquipe(mes, ref);
+      mt.metaDia = eqRel.meta.metaDia;
+      mt.uteisRestantes = eqRel.meta.uteisRestantes;
       // novos clientes do mês = clientes com venda a 15% (primeira compra)
       const novosMes = new Set(DB.all('visitas').filter(doRep)
         .filter(v => (v.data_visita || '').slice(0, 7) === mes &&
@@ -2626,11 +2845,17 @@
         wrap.appendChild(el('div', { class: 'sub mt4' },
           `Visitas: ${naRota} na rota` + (fora ? ` + ${fora} fora da rota = ${visHoje.length} atendidos` : '')));
         if (mt.metaDia > 0) {
-          const pctDia = Math.round(vendHoje / mt.metaDia * 100);
+          // a meta do dia é da EQUIPE: a barra anda com o que os dois venderam
+          const vendDiaEquipe = eqRel.meta.vendidoHoje;
+          const pctDia = Math.round(vendDiaEquipe / mt.metaDia * 100);
           wrap.appendChild(el('div', { class: 'progresso mt8' },
             el('div', { class: 'progresso-info' },
-              `Meta do dia: ${C.fmtMoney(mt.metaDia)} · vendido ${C.fmtMoney(vendHoje)} · ${C.fmtPct(pctDia)}`),
+              `Meta de hoje (equipe): ${C.fmtMoney(mt.metaDia)} · vendido ` +
+              `${C.fmtMoney(vendDiaEquipe)} · ${C.fmtPct(pctDia)}`),
             el('div', { class: 'progresso-barra' }, el('div', { class: 'progresso-fill', style: 'width:' + Math.min(100, pctDia) + '%' }))));
+          wrap.appendChild(el('p', { class: 'sub mt4' },
+            'Sua parte de hoje: ' + C.fmtMoney(vendHoje) +
+            ' · a meta de hoje é a mesma para os dois vendedores e não muda até a virada do dia.'));
         }
       }
 
@@ -2677,8 +2902,8 @@
         wrap.appendChild(el('p', { class: 'sub mt4' }, 'Nenhuma meta cadastrada para o mês.'));
       }
       // o mesmo mês visto pela EQUIPE: a parte de cada vendedor e o total
-      const eqRel = blocoEquipe(mes, metaMes, plRel);
-      if (eqRel) wrap.appendChild(eqRel);
+      const blocoVend = blocoEquipe(mes, metaMes, plRel);
+      if (blocoVend) wrap.appendChild(blocoVend);
       // meta do ano
       wrap.appendChild(el('h3', { class: 'mt16' }, 'Meta do ano — ' + ano));
       if (metaAno > 0) {
@@ -3628,6 +3853,10 @@
         inp('codigo', 'Código'), inp('nome', 'Nome *'), inp('variacao', 'Variação'), inp('linha', 'Linha de produto'),
         inp('preco_simples', 'Preço Tabela Simples', 'number', '0.01'),
         inp('preco_lucro', 'Preço Lucro Presumido', 'number', '0.01'),
+        // Tabela São João: só Brag e BRP têm preço nela. Deixando em branco,
+        // valem os valores combinados no sistema (Brag 11,85 · BRP 9,21) e os
+        // demais produtos simplesmente não aparecem nessa tabela.
+        inp('preco_saojoao', 'Preço Tabela São João (só Brag e BRP)', 'number', '0.01'),
         el('label', { class: 'campo' }, el('span', { class: 'sub' }, 'Vem em placa ou em display?'), supSel),
         inp('unid_placa_p', 'Unidades no P *', 'number'), inp('unid_placa_g', 'Unidades no G *', 'number'),
         el('label', { class: 'row gap8' }, ativo, 'Ativo'),
@@ -3640,6 +3869,7 @@
               variacao: f.variacao.value.trim() || null, linha: f.linha.value.trim() || null,
               preco_simples: f.preco_simples.value === '' ? null : Number(f.preco_simples.value),
               preco_lucro: f.preco_lucro.value === '' ? null : Number(f.preco_lucro.value),
+              preco_saojoao: f.preco_saojoao.value === '' ? null : Number(f.preco_saojoao.value),
               unid_placa_p: parseInt(f.unid_placa_p.value, 10), unid_placa_g: parseInt(f.unid_placa_g.value, 10),
               suporte: supSel.value, ativo: ativo.checked
             };
@@ -3693,6 +3923,7 @@
         inp('comissao_pct_novo', '% comissão cliente novo', 'number', '0.1'),
         inp('comissao_pct', '% comissão reposição — Tabela Simples', 'number', '0.1'),
         inp('comissao_pct_lucro', '% comissão reposição — Lucro Presumido', 'number', '0.1'),
+        inp('comissao_pct_saojoao', '% comissão reposição — Tabela São João', 'number', '0.1'),
         el('label', { class: 'campo' },
           el('span', { class: 'sub' }, 'Cor do vendedor — é a cor do botão "Faturado no New Star"'), corSel,
           el('span', { class: 'sub' }, 'É por esta cor que se enxerga de quem é cada pedido.')),
@@ -3718,6 +3949,7 @@
                 contato: f.contato.value.trim() || null,
                 comissao_pct_novo: Number(f.comissao_pct_novo.value) || 15,
                 comissao_pct_lucro: f.comissao_pct_lucro.value === '' ? null : Number(f.comissao_pct_lucro.value),
+                comissao_pct_saojoao: f.comissao_pct_saojoao.value === '' ? null : Number(f.comissao_pct_saojoao.value),
                 cor: corSel.value,
                 comissao_pct: Number(f.comissao_pct.value) || 10,
                 custo_km: Number(f.custo_km.value) || 0.8,

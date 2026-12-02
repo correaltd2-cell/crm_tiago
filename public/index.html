@@ -251,23 +251,46 @@ select.input,select.input.big{appearance:none;-webkit-appearance:none;
 .btn-tam{display:flex;flex-direction:column;align-items:center;gap:3px}
 .btn-tam-sigla{font-size:1.18rem;font-weight:900;line-height:1}
 .btn-tam-rot{font-size:.72rem;font-weight:700;opacity:.85;line-height:1.1}
-.btn-tam.tipo-p,.btn-tam.tipo-g,.btn-tam.tipo-av{border-color:var(--tipo);color:var(--tipo-escuro)}
+/* NÃO SELECIONADO: já nasce na cor do tipo, em tom claro, com contorno grosso.
+   Nada de botão branco com uma bordinha colorida. */
+.btn-tam.tipo-p,.btn-tam.tipo-g,.btn-tam.tipo-av{
+  background:color-mix(in srgb,var(--tipo) 20%,#fff);
+  border:2.5px solid var(--tipo);color:var(--tipo-escuro);
+  box-shadow:0 3px 10px -5px var(--tipo)}
 .btn-tam.tipo-p .btn-tam-sigla,.btn-tam.tipo-g .btn-tam-sigla,.btn-tam.tipo-av .btn-tam-sigla{color:var(--tipo)}
+.btn-tam.tipo-p .btn-tam-rot,.btn-tam.tipo-g .btn-tam-rot,.btn-tam.tipo-av .btn-tam-rot{opacity:1}
+/* SELECIONADO: o botão fica INTEIRO na cor do tipo, maior e com anel grosso —
+   bate o olho e já sabe se é placa pequena, grande ou avulso. */
 .btn-tam.ativo.tipo-p,.btn-tam.ativo.tipo-g,.btn-tam.ativo.tipo-av{
-  background:var(--tipo);border-color:var(--tipo);color:var(--tipo-texto);
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--tipo) 28%,transparent),0 10px 22px -10px var(--tipo)}
+  background:var(--tipo);border:2.5px solid var(--tipo-escuro);color:var(--tipo-texto);
+  transform:translateY(-1px);
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--tipo) 38%,transparent),0 12px 26px -10px var(--tipo)}
 .btn-tam.ativo.tipo-p .btn-tam-sigla,.btn-tam.ativo.tipo-g .btn-tam-sigla,
 .btn-tam.ativo.tipo-av .btn-tam-sigla{color:var(--tipo-texto)}
-.area-tipo{border-radius:var(--r-lg);padding:2px;transition:.25s}
+.btn-tam.ativo.tipo-p .btn-tam-rot,.btn-tam.ativo.tipo-g .btn-tam-rot,
+.btn-tam.ativo.tipo-av .btn-tam-rot{color:var(--tipo-texto);opacity:.95}
+/* a ÁREA do item inteira veste a cor: fundo, contorno e todos os campos */
+.area-tipo{border-radius:var(--r-lg);padding:10px;transition:.25s;
+  background:color-mix(in srgb,var(--tipo) 12%,#fff);
+  border:2.5px solid var(--tipo);box-shadow:0 6px 18px -12px var(--tipo)}
 .area-tipo .faixa-tipo{display:flex;align-items:center;gap:8px;background:var(--tipo);
-  color:var(--tipo-texto);border-radius:12px;padding:8px 11px;margin-bottom:10px;
-  font-size:.76rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
-.faixa-tipo-sigla{background:rgba(255,255,255,.22);border-radius:7px;padding:2px 8px;
-  font-size:.92rem;font-weight:900;letter-spacing:0}
-.faixa-tipo-un{margin-left:auto;font-size:.68rem;opacity:.9;text-transform:none;letter-spacing:0}
-.area-tipo .stepper{border-left:4px solid var(--tipo)}
-.area-tipo .calc-live{border-left:4px solid var(--tipo)}
-.area-tipo .btn-step{border-color:var(--tipo)}
+  color:var(--tipo-texto);border-radius:12px;padding:10px 12px;margin-bottom:10px;
+  font-size:.8rem;font-weight:900;letter-spacing:.04em;text-transform:uppercase;
+  box-shadow:0 6px 16px -10px var(--tipo-escuro)}
+.faixa-tipo-sigla{background:rgba(255,255,255,.26);border-radius:7px;padding:3px 9px;
+  font-size:1rem;font-weight:900;letter-spacing:0}
+.faixa-tipo-un{margin-left:auto;font-size:.7rem;opacity:.95;text-transform:none;letter-spacing:0}
+/* dentro da área do tipo some o azul genérico: tudo vira a cor do tipo */
+.area-tipo .stepper{border:2px solid var(--tipo);background:#fff}
+.area-tipo .stepper .rot{color:var(--tipo-escuro)}
+.area-tipo .calc-live{background:var(--tipo-escuro);border-left:6px solid var(--tipo)}
+.area-tipo .btn-step{border:2px solid var(--tipo);color:var(--tipo-escuro);
+  background:color-mix(in srgb,var(--tipo) 14%,#fff)}
+.area-tipo .btn-step:active{background:var(--tipo);color:var(--tipo-texto)}
+.area-tipo .input.num{border:2px solid var(--tipo);color:var(--tipo-escuro);font-weight:900}
+.area-tipo .input.num:focus{outline:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--tipo) 30%,transparent)}
+.area-tipo .campo-box.azul{background:color-mix(in srgb,var(--tipo) 16%,#fff);
+  border-color:var(--tipo)}
 .btn.btn-incluir{background:var(--tipo,var(--roxo));color:var(--tipo-texto,#fff);border-color:transparent}
 .modal-tipo .ns-modal-head{background:var(--tipo);color:var(--tipo-texto);
   border-bottom:none;border-radius:22px 22px 0 0}
@@ -282,7 +305,17 @@ select.input,select.input.big{appearance:none;-webkit-appearance:none;
   color:var(--tipo-texto);border-color:color-mix(in srgb,#fff 35%,transparent);font-weight:800}
 
 /* ── listas e cartões de vidro ── */
-.lista{margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow-y:auto;padding:2px}
+.lista{margin-top:10px;display:flex;flex-direction:column;gap:8px;
+  max-height:min(60vh, calc(var(--vv, 100vh) * 0.6));overflow-y:auto;padding:2px}
+/* ── BUSCA DE PRODUTO: campo colado no topo e resultado logo abaixo ──
+   No Android o teclado tampa a metade de baixo da tela. O campo fica grudado
+   no alto da janela e a lista ocupa só o que sobra ACIMA do teclado, então o
+   produto pesquisado aparece no campo de visão, sem precisar rolar. */
+.busca-produto{position:sticky;top:0;z-index:3;background:#fff;
+  padding:2px 0 8px;margin:0 0 2px;box-shadow:0 8px 10px -10px rgba(15,23,55,.5)}
+.lista.lista-busca{margin-top:0;max-height:calc(var(--vv, 100vh) - 230px);min-height:120px}
+html.com-teclado .lista.lista-busca{max-height:calc(var(--vv, 100vh) - 190px)}
+html.com-teclado .ns-modal-body{padding-bottom:12px}
 .item-lista{background:var(--vidro);backdrop-filter:blur(10px);border:1px solid var(--borda);
   border-radius:var(--r-md);padding:13px 15px;text-align:left;display:flex;flex-direction:column;gap:2px;width:100%;
   box-shadow:var(--sombra-1);transition:transform .18s,border-color .25s}
@@ -400,6 +433,11 @@ select.input,select.input.big{appearance:none;-webkit-appearance:none;
 .btn-cupom{background:var(--amarelo) !important;color:#fff !important;
   border-color:#c8690a !important;box-shadow:0 10px 22px -12px rgba(200,105,10,.95)}
 .btn.recebido-ok{border-color:rgba(30,126,52,.45);background:#e7f6ec;color:#166b2c}
+/* assinatura coletada e falta só o nome: este é o próximo passo, e tem de
+   chamar mais atenção do que a prancheta logo acima */
+.btn.btn-recebeu-vez{background:var(--amarelo);color:#3a2600;border:2px solid #c99200;
+  font-weight:900;box-shadow:0 0 0 4px rgba(201,146,0,.22)}
+.btn.btn-recebeu-vez .ic{color:#3a2600}
 /* aviso forte do pop-up de pedidos pendentes */
 .aviso-forte{font-weight:900;font-size:1.02rem;color:#8a3b06;background:#fff4e0;
   border:1px solid rgba(240,160,32,.6);border-left:4px solid #e5760a;
@@ -507,7 +545,7 @@ body.destravando{opacity:.999}
 /* ═══ POP-UP DE PEDIDO PENDENTE: centralizado, laranja, com entrada ═══ */
 .ns-overlay.centro{display:flex;align-items:center;justify-content:center;padding:18px}
 .ns-modal.centro{position:relative;margin:0;width:100%;max-width:440px;border-radius:24px;
-  max-height:86vh;animation:pop-entra .32s cubic-bezier(.16,1,.3,1)}
+  max-height:calc(var(--vv, 100vh) - 32px);animation:pop-entra .32s cubic-bezier(.16,1,.3,1)}
 .ns-modal.centro::before{display:none}
 @keyframes pop-entra{from{opacity:0;transform:translateY(18px) scale(.94)}to{opacity:1;transform:none}}
 .modal-pendente{border:2px solid #e5760a;box-shadow:0 30px 70px -24px rgba(200,105,10,.75)}
@@ -634,6 +672,31 @@ body.destravando{opacity:.999}
 .total-bar span{color:#dfe6fb;font-size:.86rem;line-height:1.35;font-weight:700}
 .total-bar strong{font-size:1.28rem;font-weight:900;color:var(--ouro-claro);
   font-variant-numeric:tabular-nums;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.3)}
+/* ── ATENDIMENTO × COMPRAS: duas informações que não podem se confundir ── */
+.ac-painel{background:var(--vidro);border:1.5px solid var(--borda2);border-left:5px solid var(--roxo);
+  border-radius:var(--r-md);padding:12px 14px;box-shadow:var(--sombra-1)}
+.ac-tit{font-size:.74rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--sub);margin-bottom:8px}
+.ac-linha{padding:3px 0;font-size:.9rem}
+.ac-rot{color:var(--sub);font-weight:700}
+.ac-val{font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
+.ac-extra{font-weight:700;color:var(--sub);font-size:.82rem}
+.selo-ac{display:inline-flex;align-items:center;gap:7px;border-radius:999px;
+  padding:6px 13px;font-size:.76rem;font-weight:900;letter-spacing:.05em;
+  border:1.5px solid transparent}
+.selo-ac.verde{background:#e7f6ec;color:#166b2c;border-color:rgba(30,126,52,.4)}
+.selo-ac.amarelo{background:#fff6e0;color:#8a5a00;border-color:rgba(201,146,0,.45)}
+.selo-ac.vermelho{background:#fdeced;color:#b3212b;border-color:rgba(232,71,76,.45)}
+.selo-ac.cinza{background:var(--bg2);color:var(--sub);border-color:var(--borda2)}
+.sub.razao{font-size:.76rem;font-weight:700;color:var(--sub2);font-style:italic;margin-top:2px}
+.ac-nota{font-size:.74rem;font-weight:700;color:var(--sub);margin:8px 0 0;line-height:1.35}
+/* ── total de placas usadas: o número que o vendedor confere no carro ── */
+.placas-total{background:var(--ouro-claro,#ffd45e);color:#3a2600;
+  border:2px solid #c99200;border-radius:var(--r-md);padding:13px 16px;
+  box-shadow:var(--sombra-1);text-align:center}
+.placas-total-num{font-size:1.18rem;font-weight:900;letter-spacing:.3px;
+  font-variant-numeric:tabular-nums}
+.placas-total-det{font-size:.8rem;font-weight:700;color:#6b4a00;margin-top:3px}
 /* ── caixa de cálculo do item: fundo marinho, rótulo claro, número em branco/ouro ── */
 .calc-live{background:var(--roxo);color:#fff;
   border:none;border-radius:var(--r-md);padding:14px 16px;display:flex;flex-direction:column;gap:9px;
@@ -818,18 +881,24 @@ body.destravando{opacity:.999}
   box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 10px 24px -12px rgba(79,201,141,.35)}
 
 /* ── modal: folha de vidro com alça ── */
-.ns-overlay{position:fixed;inset:0;background:rgba(4,7,16,.62);backdrop-filter:blur(6px);
+/* A janela mora na área que SOBRA da tela, não na tela inteira: com o teclado
+   do Android aberto, "o fundo da tela" fica atrás do teclado, e era lá que a
+   lista de produtos ia parar. Com height:--vv o fundo da janela passa a ser a
+   borda de cima do teclado. */
+.ns-overlay{position:fixed;top:0;left:0;right:0;bottom:auto;height:var(--vv, 100vh);
+  background:rgba(4,7,16,.62);backdrop-filter:blur(6px);
   -webkit-backdrop-filter:blur(6px);z-index:40;display:flex;align-items:flex-end;justify-content:center;
   animation:surge .2s ease-out}
 @keyframes surge{from{opacity:0}to{opacity:1}}
 .ns-modal{background:#ffffff;
-  backdrop-filter:blur(24px);width:100%;max-width:640px;max-height:92vh;
+  backdrop-filter:blur(24px);width:100%;max-width:640px;
+  max-height:calc(var(--vv, 100vh) - 16px);
   border-radius:26px 26px 0 0;border:1px solid var(--borda2);border-bottom:none;
   display:flex;flex-direction:column;animation:sobe .32s cubic-bezier(.22,1,.36,1);
   box-shadow:0 -20px 60px -20px rgba(15,23,55,.45);position:relative}
 .ns-modal::before{content:'';position:absolute;top:9px;left:50%;transform:translateX(-50%);
   width:44px;height:4px;border-radius:99px;background:rgba(36,27,82,.22)}
-.ns-modal.full{height:96vh}
+.ns-modal.full{height:calc(var(--vv, 100vh) - 10px)}
 @keyframes sobe{from{transform:translateY(60px);opacity:.4}to{transform:none;opacity:1}}
 .ns-modal-head{display:flex;justify-content:space-between;align-items:center;padding:20px 18px 8px}
 .ns-modal-body{padding:10px 18px 30px;overflow-y:auto}

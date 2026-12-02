@@ -4,6 +4,9 @@
 (function () {
   'use strict';
   const C = window.NSCalc;
+  // total de placas usadas no pedido (P + G, todas as coleções somando)
+  const placasDo = (itens, produtos) =>
+    C.totalPlacas(itens, (id) => (produtos || []).find(p => p.id === id));
 
   // ---------- escritor PDF mínimo ----------
   function PDFWriter() {
@@ -165,7 +168,7 @@
     let pg = Page(), y = H - M;
     const nova = () => { pages.push(pg); pg = Page(); y = H - M; };
     const dataBR = (iso) => iso ? iso.split('-').reverse().join('/') : '';
-    const nomeTabela = pedido.tabela === 'lucro' ? 'Lucro Presumido' : 'Tabela Simples';
+    const nomeTabela = C.nomeTabela(pedido.tabela);
     const prodDe = (id) => (produtos.find(p => p.id === id) || {});
 
     // Cabeçalho — a marca NEWSTAR entra como imagem dentro do PDF
@@ -252,6 +255,8 @@
     y -= 12;
     pg.text(W - M - 200, y - 4, 'Unidades vendidas: ' + pedido.total_unid_vendidas, 8.5, true);
     pg.text(W - M, y - 4, 'Quebradas: ' + pedido.total_unid_dev_quebrada, 8.5, true, 'right');
+    y -= 12;
+    pg.text(W - M - 200, y - 4, 'TOTAL: ' + C.rotuloTotalPlacas(placasDo(itens, produtos)), 9, true);
     y -= 20;
     if (Number(pedido.desconto_pct) > 0) {
       pg.text(W - M, y - 4, 'Subtotal: ' + C.fmtMoney(Number(pedido.total_bruto || 0)), 8.5, false, 'right');
@@ -334,7 +339,7 @@
     const CW = 164, CM = 6, CIN = CW - 2 * CM;
     const dataBR = (iso) => iso ? iso.split('-').reverse().join('/') : '';
     const prodDe = (id) => (produtos.find(p => p.id === id) || {});
-    const nomeTabela = pedido.tabela === 'lucro' ? 'Lucro Presumido' : 'Tabela Simples';
+    const nomeTabela = C.nomeTabela(pedido.tabela);
     let img = null;
     if (pedido.assinatura) {
       try { img = await pngParaJpeg(pedido.assinatura); } catch (e) { img = null; }
@@ -392,7 +397,8 @@
     txt('Colocadas: ' + pedido.total_unid_colocadas +
       ' · Trocadas: ' + pedido.total_unid_dev_display, 6.5, {}, 8);
     txt('Quebradas: ' + pedido.total_unid_dev_quebrada +
-      ' · Vendidas: ' + pedido.total_unid_vendidas, 6.5, {}, 11);
+      ' · Vendidas: ' + pedido.total_unid_vendidas, 6.5, {}, 9);
+    txt('TOTAL: ' + C.rotuloTotalPlacas(placasDo(itens, produtos)), 7, { b: true }, 11);
     if (Number(pedido.desconto_pct) > 0) {
       txt('Subtotal ' + C.fmtMoney(Number(pedido.total_bruto || 0)), 6.5, {}, 8);
       txt('Desconto ' + C.fmtPct(Number(pedido.desconto_pct)) + ' -' +
@@ -628,6 +634,7 @@
       rotulado('Trocadas', String(pedido.total_unid_dev_display), F(19), true);
       rotulado('Quebradas', String(pedido.total_unid_dev_quebrada), F(19), true);
       rotulado('Vendidas', String(pedido.total_unid_vendidas), F(19), true);
+      rotulado('Placas usadas', String(placasDo(itens, produtos).placas), F(19), true);
       y += Math.round(6 * k);
       if (Number(pedido.desconto_pct) > 0) {
         par('Subtotal', C.fmtMoney(Number(pedido.total_bruto || 0)), F(19));

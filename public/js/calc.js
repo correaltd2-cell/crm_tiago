@@ -72,26 +72,63 @@
   }
 
   function calcTotais(itens) {
-    const t = { colocadas: 0, devDisplay: 0, devQuebrada: 0, vendidas: 0, valor: 0 };
+    const t = { colocadas: 0, devDisplay: 0, devQuebrada: 0, vendidas: 0, valor: 0, placas: 0 };
     for (const i of itens) {
       t.colocadas += i.unid_colocadas; t.devDisplay += i.dev_display;
       t.devQuebrada += i.dev_quebrada; t.vendidas += i.unid_vendidas;
       t.valor = round2(t.valor + Number(i.valor_total));
+      // avulso é vendido por unidade, não por placa: não entra na conta de placas
+      if (i.tamanho !== 'AV') t.placas += Math.max(0, parseInt(i.placas, 10) || 0);
     }
     return t;
+  }
+
+  // ---------- Total de placas usadas no pedido ----------
+  // Soma TODAS as placas deixadas no cliente, sem olhar o que são: placa
+  // pequena e grande somam juntas, coleções diferentes somam juntas e a MESMA
+  // coleção repetida soma de novo. 2 da A + 1 da B + 3 da C + 8 de outras = 14.
+  // Isto NÃO é número de itens nem de coleções — é placa física mesmo.
+  // O avulso fica de fora porque é vendido por unidade, não por placa; ele
+  // volta em `avulsas` para quem quiser mostrar à parte.
+  function totalPlacas(itens, produtoDe) {
+    const prod = produtoDe || (() => null);
+    const t = { placas: 0, p: 0, g: 0, displays: 0, avulsas: 0, itens: 0, colecoes: 0 };
+    const vistas = new Set();
+    for (const i of (itens || [])) {
+      const n = Math.max(0, parseInt(i.placas, 10) || 0);
+      if (i.tamanho === 'AV') { t.avulsas += n; continue; }
+      t.itens++;
+      t.placas += n;
+      if (i.tamanho === 'P') t.p += n; else if (i.tamanho === 'G') t.g += n;
+      if (ehDisplay(prod(i.produto_id))) t.displays += n;
+      if (i.produto_id) vistas.add(i.produto_id);
+    }
+    t.colecoes = vistas.size;
+    t.temDisplay = t.displays > 0;
+    return t;
+  }
+  // "14 PLACAS UTILIZADAS" · com display no meio o nome muda para não mentir
+  function rotuloTotalPlacas(t) {
+    const n = (t && t.placas) || 0;
+    const nome = (t && t.temDisplay)
+      ? (n === 1 ? 'PLACA/DISPLAY UTILIZADO' : 'PLACAS/DISPLAYS UTILIZADOS')
+      : (n === 1 ? 'PLACA UTILIZADA' : 'PLACAS UTILIZADAS');
+    return n + ' ' + nome;
   }
 
   // ---------- Comissão ----------
   // A porcentagem depende de QUEM é o cliente e de QUAL tabela foi usada:
   //   cliente novo (1ª compra) ......... 15%
   //   reposição · Tabela Simples ....... 10%
-  //   reposição · Lucro Presumido ...... 8,75%
-  const PCT_NOVO = 15, PCT_SIMPLES = 10, PCT_LUCRO = 8.75;
-  function pctComissao({ clienteNovo, tabela, pctNovo, pctSimples, pctLucro }) {
+  //   reposição · Lucro Presumido ...... 8,5%
+  //   reposição · Tabela São João ...... 8,5%
+  // A comissão SEMPRE segue a tabela do pedido — nunca a de outro pedido.
+  const PCT_NOVO = 15, PCT_SIMPLES = 10, PCT_LUCRO = 8.5, PCT_SAO_JOAO = 8.5;
+  function pctComissao({ clienteNovo, tabela, pctNovo, pctSimples, pctLucro, pctSaoJoao }) {
     if (clienteNovo) return Number(pctNovo != null ? pctNovo : PCT_NOVO);
-    return tabela === 'lucro'
-      ? Number(pctLucro != null ? pctLucro : PCT_LUCRO)
-      : Number(pctSimples != null ? pctSimples : PCT_SIMPLES);
+    if (tabela === 'saojoao') return Number(pctSaoJoao != null ? pctSaoJoao : PCT_SAO_JOAO);
+    if (tabela === 'lucro') return Number(pctLucro != null ? pctLucro : PCT_LUCRO);
+    return Number(pctSimples != null ? pctSimples : PCT_SIMPLES);
   }
 
   // Data em que a comissão CAI NO CAIXA.
@@ -110,10 +147,10 @@
     return alvo.toISOString().slice(0, 10);
   }
 
-  function calcComissao({ valor, clienteNovo, tabela, pctNovo, pctSimples, pctLucro, pctReposicao, dataPedido, recebimentoDias }) {
+  function calcComissao({ valor, clienteNovo, tabela, pctNovo, pctSimples, pctLucro, pctSaoJoao, pctReposicao, dataPedido, recebimentoDias }) {
     // pctReposicao é o nome antigo do percentual da Tabela Simples
     const pct = pctComissao({ clienteNovo, tabela, pctNovo,
-      pctSimples: pctSimples != null ? pctSimples : pctReposicao, pctLucro });
+      pctSimples: pctSimples != null ? pctSimples : pctReposicao, pctLucro, pctSaoJoao });
     return {
       pct, valor: round2(valor * pct / 100),
       recebimentoEm: recebimentoComissao(dataPedido, recebimentoDias)
@@ -319,6 +356,93 @@
 
   // ---------- Regiões de roteiro (lógica do vendedor) ----------
   // O roteiro anda em BLOCOS por região — assim nenhuma região é esquecida.
+  // ── AS ROTAS DE VERDADE, cidade por cidade ────────────────────────────────
+  // O vendedor roda em 9 rotas fechadas. Antes a "região" era adivinhada pela
+  // distância até um ponto no mapa — cliente sem coordenada ficava sem região
+  // nenhuma. Agora quem manda é a CIDADE: é o que está no cadastro de todo
+  // cliente, não depende de GPS e é exatamente como o vendedor pensa a rota.
+  // Cidade repetida em estados diferentes (Barracão-RS × Barracão-PR) entra
+  // com a UF, por isso o índice guarda cidade+UF.
+  const ROTAS = [
+    { nome: 'Passo Fundo e região', uf: 'RS', cidades: [
+      'Passo Fundo', 'Mato Castelhano', 'Ibiraiaras', 'Lagoa Vermelha', 'Marau',
+      'David Canabarro', 'Soledade', 'Tunas', 'Lagoão', 'Fontoura Xavier',
+      'Pouso Novo', 'Gramado Xavier', 'Carazinho', 'Victor Graeff', 'Tapera',
+      'Espumoso'] },
+    { nome: 'Erechim e região', uf: 'RS', cidades: [
+      'Erechim', 'Coxilha', 'Sertão', 'Estação', 'Getúlio Vargas', 'Erval Grande',
+      'Benjamin Constant do Sul', 'Aratiba', 'Viadutos', 'Marcelino Ramos'] },
+    { nome: 'Tapejara', uf: 'RS', cidades: [
+      'Tapejara', 'Ibiaçá', 'Sananduva', 'Santo Expedito do Sul',
+      'São José do Ouro', 'Barracão'] },
+    { nome: 'Santa Rosa', uf: 'RS', cidades: [
+      'Santa Rosa', 'Independência', 'Tucunduva', 'Porto Vera Cruz', 'Porto Lucena',
+      'Senador Salgado Filho', 'Santo Ângelo', 'Vitória das Missões',
+      'São Miguel das Missões', 'São Luiz Gonzaga', 'Santo Antônio das Missões',
+      'Porto Xavier', 'Ijuí', 'Pejuçara', 'Panambi', 'Condor',
+      'Santa Bárbara do Sul', 'Jóia', 'Tupanciretã', 'Capão do Cipó', 'Jaguari',
+      'Mata'] },
+    { nome: 'Frederico Westphalen', uf: 'RS', cidades: [
+      'Frederico Westphalen', 'Caiçara', 'Vicente Dutra', 'Iraí', 'Cristal do Sul',
+      'Planalto', 'Alpestre', 'Nonoai', 'Erval Seco', 'Pinhal', 'Liberato Salzano',
+      'Trindade do Sul', 'Ronda Alta', 'Palmeira das Missões', 'Sarandi',
+      'Coqueiros do Sul'] },
+    { nome: 'Concórdia', uf: 'SC', cidades: [
+      'Concórdia', 'Jaborá', 'Peritiba', 'Arabutã', 'Ipumirim', 'Seara'] },
+    { nome: 'Chapecó', uf: 'SC', cidades: [
+      'Chapecó', 'Cordilheira Alta', 'Xaxim', 'Arvoredo', 'Xanxerê',
+      'Faxinal dos Guedes', 'Ponte Serrada', 'Passos Maia', 'Ipuaçu', 'Quilombo',
+      'Irati', 'Coronel Freitas', 'Sul Brasil', 'Pinhalzinho', 'Saudades',
+      'Planalto Alegre', 'Caxambu do Sul', 'Águas de Chapecó', 'São Carlos',
+      'Palmitos'] },
+    { nome: 'São Miguel do Oeste', uf: 'SC', cidades: [
+      'São Miguel do Oeste', 'Cunha Porã', 'Maravilha',
+      'Santa Terezinha do Progresso', 'Novo Horizonte', 'Campo Erê', 'Saltinho',
+      'Guaraciaba', 'São José do Cedro', 'Dionísio Cerqueira', 'Barracão|PR',
+      'Descanso', 'Tunápolis', 'Mondaí'] },
+    { nome: 'Joaçaba', uf: 'SC', cidades: [
+      'Joaçaba', 'Vargem Bonita', 'Catanduvas', 'Água Doce', 'Ouro', 'Capinzal',
+      'Tangará'] }
+  ];
+  const ROTAS_NOMES = ROTAS.map(r => r.nome);
+  // "São José do Ouro" e "sao jose do ouro" são a mesma cidade
+  function normCidade(s) {
+    return String(s || '').toLowerCase().normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  // dois índices: um com a UF (manda) e um só pelo nome (para cadastro sem UF)
+  const IDX_ROTA = new Map(), IDX_ROTA_CIDADE = new Map();
+  for (const r of ROTAS) {
+    for (const c of r.cidades) {
+      const [nomeCidade, ufCidade] = String(c).split('|');
+      const uf = (ufCidade || r.uf || '').toUpperCase();
+      const chave = normCidade(nomeCidade);
+      IDX_ROTA.set(chave + '|' + uf, r.nome);
+      // cidade repetida em mais de uma rota vira ambígua: só resolve com a UF
+      IDX_ROTA_CIDADE.set(chave, IDX_ROTA_CIDADE.has(chave) ? null : r.nome);
+    }
+  }
+  // rota de uma cidade. Sem UF, só responde quando a cidade não se repete.
+  function rotaDaCidade(cidade, uf) {
+    const chave = normCidade(cidade);
+    if (!chave) return null;
+    const comUf = IDX_ROTA.get(chave + '|' + String(uf || '').toUpperCase());
+    if (comUf) return comUf;
+    return IDX_ROTA_CIDADE.get(chave) || null;
+  }
+  // rota do cliente: a cadastrada à mão manda; senão vale a da cidade dele
+  function rotaDoCliente(c) {
+    if (!c) return null;
+    if (c.rota && ROTAS_NOMES.indexOf(c.rota) >= 0) return c.rota;
+    return rotaDaCidade(c.cidade, c.uf);
+  }
+  // cidades de uma rota, para montar listas e filtros
+  function cidadesDaRota(nome) {
+    const r = ROTAS.find(x => x.nome === nome);
+    if (!r) return [];
+    return r.cidades.map(c => String(c).split('|')[0]);
+  }
+
   const REGIOES = [
     { nome: 'Passo Fundo', lat: -28.2622, lng: -52.4083 },
     { nome: 'Santa Rosa', lat: -27.8702, lng: -54.4796 },
@@ -688,13 +812,50 @@
   }
 
   // ── tabela de preço permitida por cliente ────────────────────────────────
-  // 'ambas' (padrão) deixa o vendedor escolher; 'simples' ou 'lucro' travam numa só.
+  // 'ambas' (padrão) deixa o vendedor escolher entre TODAS as tabelas;
+  // 'simples', 'lucro' ou 'saojoao' travam o cliente numa tabela só.
   const TABELAS_PERMITIDAS = [
-    ['ambas', 'Ambas — o vendedor escolhe (padrão)'],
+    ['ambas', 'Todas — o vendedor escolhe (padrão)'],
     ['simples', 'Somente Tabela Simples'],
-    ['lucro', 'Somente Lucro Presumido']
+    ['lucro', 'Somente Lucro Presumido'],
+    ['saojoao', 'Somente Tabela São João']
   ];
-  const NOME_TABELA = { simples: 'Tabela Simples', lucro: 'Lucro Presumido' };
+  const NOME_TABELA = {
+    simples: 'Tabela Simples', lucro: 'Lucro Presumido', saojoao: 'Tabela São João'
+  };
+  const TABELAS = ['simples', 'lucro', 'saojoao'];
+  const nomeTabela = (t) => NOME_TABELA[t] || NOME_TABELA.simples;
+
+  // ── Tabela São João ──────────────────────────────────────────────────────
+  // Tabela especial, com preço próprio e SÓ DOIS produtos: Brag e BRP. Nenhum
+  // outro produto aparece quando ela está selecionada — quem garante isso é o
+  // precoNaTabela devolvendo null para os demais.
+  // O preço pode ser trocado por produto em Admin → Produtos (campo
+  // preco_saojoao); sem isso valem os valores combinados aqui.
+  const PRECOS_SAO_JOAO = { BRAG: 11.85, BRP: 9.21 };
+  // sigla do produto = o que vem entre parênteses no começo do nome
+  // ('(BRAG) BRINCO ARGOLINHA' → 'BRAG')
+  function siglaProduto(produto) {
+    const m = String((produto && produto.nome) || '').match(/^\s*\(([^)]+)\)/);
+    return m ? m[1].trim().toUpperCase() : '';
+  }
+  // preço do produto NA TABELA do pedido. null = produto não existe na tabela.
+  function precoNaTabela(produto, tabela) {
+    if (!produto) return null;
+    if (tabela === 'saojoao') {
+      if (produto.preco_saojoao != null && produto.preco_saojoao !== '')
+        return Number(produto.preco_saojoao);
+      const p = PRECOS_SAO_JOAO[siglaProduto(produto)];
+      return p == null ? null : p;
+    }
+    if (tabela === 'lucro') return produto.preco_lucro;
+    return produto.preco_simples;
+  }
+  const produtoNaTabela = (produto, tabela) => precoNaTabela(produto, tabela) != null;
+  // catálogo da tabela: só os produtos que têm preço nela
+  function produtosDaTabela(produtos, tabela) {
+    return (produtos || []).filter(p => produtoNaTabela(p, tabela));
+  }
 
   // ---------- ordem oficial do catálogo ----------
   // O vendedor confere as placas sempre na mesma sequência. Esta lista manda
@@ -764,21 +925,24 @@
 
   function tabelaPermitida(cliente) {
     const v = cliente && cliente.tabela_permitida;
-    return (v === 'simples' || v === 'lucro') ? v : 'ambas';
+    return TABELAS.indexOf(v) >= 0 ? v : 'ambas';
   }
 
   // lista de tabelas que o vendedor pode usar neste cliente
   function tabelasDoCliente(cliente) {
     const v = tabelaPermitida(cliente);
-    return v === 'ambas' ? ['simples', 'lucro'] : [v];
+    return v === 'ambas' ? TABELAS.slice() : [v];
   }
 
   const api = {
-    TABELAS_PERMITIDAS, NOME_TABELA, tabelaPermitida, tabelasDoCliente,
+    TABELAS_PERMITIDAS, NOME_TABELA, TABELAS, nomeTabela, tabelaPermitida, tabelasDoCliente,
+    PRECOS_SAO_JOAO, siglaProduto, precoNaTabela, produtoNaTabela, produtosDaTabela,
+    PCT_SAO_JOAO,
     ORDEM_PRODUTOS, ORDEM_TAMANHO, ordemProduto, ordenarProdutos, ordenarItens,
     PRODUTOS_DISPLAY, ehDisplay, rotuloSuporte, rotuloDeixadas,
     fmtCNPJ, fmtFone, foneDoRep,
     round2, fmtMoney, fmtPct, calcItem, calcTotais, aplicarDesconto, calcComissao, cicloDoDia,
+    totalPlacas, rotuloTotalPlacas,
     pctComissao, recebimentoComissao, PCT_NOVO, PCT_SIMPLES, PCT_LUCRO,
     CICLO_CLASSE, CLASSES, classeDe, cicloDaClasse, cicloDoCliente,
     POTENCIAIS, potencialCliente, nomePotencial,
@@ -790,6 +954,7 @@
     feriadosNacionais, feriadosDoAno, ehDiaUtil, proximoDiaUtil, domingoDePascoa,
     metaDoDia, metaEquipe,
     REGIOES, regiaoDoCliente, planejarPorRegioes,
+    ROTAS, ROTAS_NOMES, normCidade, rotaDaCidade, rotaDoCliente, cidadesDaRota,
     parseCSV, toCSV, CICLOS
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

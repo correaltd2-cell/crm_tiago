@@ -41,15 +41,25 @@ eq('Clamed: o próprio dia 15 ainda entra no fechamento', c.recebimentoEm, '2026
 c = C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'simples', dataPedido: '2026-12-20', recebimentoDias: 45 });
 eq('Clamed: dezembro depois do dia 15 vira fevereiro', c.recebimentoEm, '2027-02-15');
 
-console.log('Comissão por tabela (Lucro Presumido 8,75%):');
+console.log('Comissão por tabela (Simples 10% · Lucro 8,5% · São João 8,5%):');
 eq('cliente novo = 15% em qualquer tabela',
   C.calcComissao({ valor: 1000, clienteNovo: true, tabela: 'lucro', dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 15);
 eq('reposição Tabela Simples = 10%',
   C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'simples', dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 10);
-eq('reposição Lucro Presumido = 8,75%',
-  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'lucro', dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 8.75);
-eq('Lucro Presumido: 1000 × 8,75% = 87,50',
-  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'lucro', dataPedido: '2026-07-10', recebimentoDias: 0 }).valor, 87.5);
+eq('reposição Lucro Presumido = 8,5%',
+  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'lucro', dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 8.5);
+eq('Lucro Presumido: 1000 × 8,5% = 85,00',
+  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'lucro', dataPedido: '2026-07-10', recebimentoDias: 0 }).valor, 85);
+eq('reposição Tabela São João = 8,5%',
+  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'saojoao', dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 8.5);
+eq('São João: 1000 × 8,5% = 85,00',
+  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'saojoao', dataPedido: '2026-07-10', recebimentoDias: 0 }).valor, 85);
+eq('cliente novo continua 15% também na São João',
+  C.calcComissao({ valor: 1000, clienteNovo: true, tabela: 'saojoao', dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 15);
+eq('o vendedor pode ter % próprio na São João',
+  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'saojoao', pctSaoJoao: 7, dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 7);
+eq('a comissão NÃO usa o % de outra tabela',
+  C.calcComissao({ valor: 1000, clienteNovo: false, tabela: 'saojoao', pctSimples: 10, dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 8.5);
 eq('sem tabela informada usa a Simples (comportamento antigo)',
   C.calcComissao({ valor: 1000, clienteNovo: false, dataPedido: '2026-07-10', recebimentoDias: 0 }).pct, 10);
 
@@ -129,7 +139,77 @@ const itens = [
   { unid_colocadas: 48, dev_display: 5, dev_quebrada: 2, unid_vendidas: 41, valor_total: 516.60 },
   { unid_colocadas: 22, dev_display: 0, dev_quebrada: 1, unid_vendidas: 21, valor_total: 556.50 },
 ];
-eq('soma dos itens', C.calcTotais(itens), { colocadas: 70, devDisplay: 5, devQuebrada: 3, vendidas: 62, valor: 1073.10 });
+eq('soma dos itens', C.calcTotais(itens), { colocadas: 70, devDisplay: 5, devQuebrada: 3, vendidas: 62, valor: 1073.10, placas: 0 });
+
+console.log('Total de placas usadas no pedido:');
+// o exemplo do pedido: 2 da A + 1 da B + 3 da C + 8 de outras = 14 placas
+{
+  const ped = [
+    { produto_id: 'a', tamanho: 'P', placas: 2 },
+    { produto_id: 'b', tamanho: 'G', placas: 1 },
+    { produto_id: 'c', tamanho: 'P', placas: 3 },
+    { produto_id: 'd', tamanho: 'G', placas: 5 },
+    { produto_id: 'e', tamanho: 'P', placas: 3 }
+  ];
+  const t = C.totalPlacas(ped);
+  eq('soma TODAS as placas, grandes e pequenas juntas', t.placas, 14);
+  eq('separa quantas são pequenas', t.p, 8);
+  eq('separa quantas são grandes', t.g, 6);
+  eq('rótulo pronto para a tela', C.rotuloTotalPlacas(t), '14 PLACAS UTILIZADAS');
+  eq('não é número de itens', t.itens !== t.placas, true);
+  eq('não é número de coleções', t.colecoes, 5);
+}
+// a MESMA coleção repetida soma de novo (cliente pediu 4 placas da mesma)
+eq('mesma coleção repetida soma',
+  C.totalPlacas([
+    { produto_id: 'a', tamanho: 'P', placas: 2 },
+    { produto_id: 'a', tamanho: 'P', placas: 2 }
+  ]).placas, 4);
+eq('e conta como uma coleção só',
+  C.totalPlacas([
+    { produto_id: 'a', tamanho: 'P', placas: 2 },
+    { produto_id: 'a', tamanho: 'G', placas: 2 }
+  ]).colecoes, 1);
+// avulso é vendido por unidade: não vira placa
+{
+  const t = C.totalPlacas([
+    { produto_id: 'a', tamanho: 'P', placas: 2 },
+    { produto_id: 'b', tamanho: 'AV', placas: 9 }
+  ]);
+  eq('avulso não entra na conta de placas', t.placas, 2);
+  eq('mas aparece à parte', t.avulsas, 9);
+}
+eq('pedido vazio dá zero', C.totalPlacas([]).placas, 0);
+eq('uma placa só fala no singular',
+  C.rotuloTotalPlacas(C.totalPlacas([{ produto_id: 'a', tamanho: 'P', placas: 1 }])), '1 PLACA UTILIZADA');
+// com display no meio o rótulo muda para não mentir no papel
+eq('display aparece no rótulo', C.rotuloTotalPlacas(
+  C.totalPlacas([{ produto_id: 'g', tamanho: 'P', placas: 2 }],
+    () => ({ nome: '(GIFT) GIFT COLLECTION' }))), '2 PLACAS/DISPLAYS UTILIZADOS');
+eq('e o calcTotais traz a mesma soma',
+  C.calcTotais([
+    { unid_colocadas: 0, dev_display: 0, dev_quebrada: 0, unid_vendidas: 0, valor_total: 0, tamanho: 'P', placas: 2 },
+    { unid_colocadas: 0, dev_display: 0, dev_quebrada: 0, unid_vendidas: 0, valor_total: 0, tamanho: 'G', placas: 3 }
+  ]).placas, 5);
+
+console.log('Tabela São João:');
+const pBrag = { id: 'b1', nome: '(BRAG) BRINCO ARGOLINHA', preco_simples: 12.6, preco_lucro: 14.5 };
+const pBrp = { id: 'b2', nome: '(BRP) BRINCO PEQUENO CLASSIC', preco_simples: 9.5, preco_lucro: 11 };
+const pLuxo = { id: 'b3', nome: '(LUXO) LUXO DOURADO', preco_simples: 20, preco_lucro: 23 };
+eq('Brag custa 11,85', C.precoNaTabela(pBrag, 'saojoao'), 11.85);
+eq('BRP custa 9,21', C.precoNaTabela(pBrp, 'saojoao'), 9.21);
+eq('nenhum outro produto tem preço nela', C.precoNaTabela(pLuxo, 'saojoao'), null);
+eq('e por isso não aparece na lista', C.produtoNaTabela(pLuxo, 'saojoao'), false);
+eq('o catálogo da São João tem só os dois',
+  C.produtosDaTabela([pBrag, pBrp, pLuxo], 'saojoao').map(p => C.siglaProduto(p)).join(','), 'BRAG,BRP');
+eq('a Simples continua com todos',
+  C.produtosDaTabela([pBrag, pBrp, pLuxo], 'simples').length, 3);
+eq('os preços das outras tabelas não se misturam', C.precoNaTabela(pBrag, 'simples'), 12.6);
+eq('nem o do Lucro Presumido', C.precoNaTabela(pBrag, 'lucro'), 14.5);
+eq('dá para trocar o preço no cadastro do produto',
+  C.precoNaTabela({ nome: '(BRAG) BRINCO ARGOLINHA', preco_saojoao: 10.9 }, 'saojoao'), 10.9);
+eq('nome da tabela na tela', C.nomeTabela('saojoao'), 'Tabela São João');
+eq('tabela desconhecida cai na Simples', C.nomeTabela('xx'), 'Tabela Simples');
 
 console.log('Ciclo com dia em texto (migração real):');
 eq('Segunda == dia 1', C.mesmoDia('Segunda', 1), true);
@@ -362,11 +442,12 @@ eq('cliente novo (undefined) = ambas', C.tabelaPermitida(undefined), 'ambas');
 eq('valor inválido cai para ambas', C.tabelaPermitida({ tabela_permitida: 'qualquer' }), 'ambas');
 eq('travado em lucro', C.tabelaPermitida({ tabela_permitida: 'lucro' }), 'lucro');
 eq('travado em simples', C.tabelaPermitida({ tabela_permitida: 'simples' }), 'simples');
-eq('ambas oferece as duas tabelas', C.tabelasDoCliente({}).join(','), 'simples,lucro');
+eq('ambas oferece todas as tabelas', C.tabelasDoCliente({}).join(','), 'simples,lucro,saojoao');
+eq('travado em São João oferece uma', C.tabelasDoCliente({ tabela_permitida: 'saojoao' }).join(','), 'saojoao');
 eq('Clamed só Lucro Presumido oferece uma', C.tabelasDoCliente({ rede: 'Clamed', tabela_permitida: 'lucro' }).join(','), 'lucro');
 eq('só Simples oferece uma', C.tabelasDoCliente({ tabela_permitida: 'simples' }).join(','), 'simples');
 eq('nomes legíveis das tabelas', C.NOME_TABELA.lucro + '/' + C.NOME_TABELA.simples, 'Lucro Presumido/Tabela Simples');
-eq('3 opções no cadastro (ambas, simples, lucro)', C.TABELAS_PERMITIDAS.map(t => t[0]).join(','), 'ambas,simples,lucro');
+eq('4 opções no cadastro (ambas, simples, lucro, saojoao)', C.TABELAS_PERMITIDAS.map(t => t[0]).join(','), 'ambas,simples,lucro,saojoao');
 
 // ---- identidade Prompt Star e regras de texto do cupom / talão ----
 // O cupom é desenhado em canvas (imagem), então não dá para ler o texto no
@@ -539,8 +620,46 @@ eq('o alvo congelado da data manda mais que o cálculo',
     hoje: '2026-11-16', feriados: fer, metaDiaFixada: 12300 }).metaDia, 12300);
 const appG = lerPub('public/js/app.js');
 eq('o alvo do dia fica gravado na data', /const chave = 'meta_dia_fixa_' \+ dia;/.test(appG), true);
-eq('e não é refeito enquanto a meta do mês for a mesma',
-  /if \(salvo && Number\(salvo\.meta_mes\) === Number\(metaMes\)/.test(appG), true);
+// A meta do dia é CALCULADA, não lida de um registro: é isso que faz os dois
+// vendedores verem o mesmo número. O registro fica só como histórico.
+// ── A MESMA meta para os dois vendedores ──
+// Mesmas condições (mesma meta da equipe, mesmo vendido, mesmos dias úteis)
+// têm de dar exatamente o MESMO número, não importa quem está olhando.
+{
+  const cond = { metaMes: 200000, vendidoAteOntem: 120000, hoje: '2026-11-16', feriados: fer };
+  const vistoPeloGustavo = C.metaDoDia(cond);
+  const vistoPeloDenilson = C.metaDoDia(cond);
+  eq('nas mesmas condições a meta do dia é idêntica',
+    vistoPeloGustavo.metaDia, vistoPeloDenilson.metaDia);
+  // e quem vendeu o quê HOJE não muda o alvo de ninguém
+  const g = C.metaEquipe({ metaMes: 200000, vendidoMes: 128000, vendidoHoje: 8000,
+    vendidoAteOntem: 120000, hoje: '2026-11-16', feriados: fer });
+  const d = C.metaEquipe({ metaMes: 200000, vendidoMes: 128000, vendidoHoje: 8000,
+    vendidoAteOntem: 120000, hoje: '2026-11-16', feriados: fer });
+  eq('a meta do dia não depende de quem vendeu', g.metaDia, d.metaDia);
+  eq('vender durante o dia NÃO mexe na meta de hoje',
+    C.metaEquipe({ metaMes: 200000, vendidoMes: 150000, vendidoHoje: 30000,
+      vendidoAteOntem: 120000, hoje: '2026-11-16', feriados: fer }).metaDia, g.metaDia);
+  // 20 de novembro é feriado: não pode entrar na conta dos dias úteis
+  eq('20/11/2026 é feriado e fica fora dos dias úteis',
+    C.ehDiaUtil(2026, 11, 20, C.feriadosDoAno(2026)), false);
+  eq('e por isso novembro/2026 tem 19 dias úteis',
+    C.diasUteisDoMes('2026-11', fer), 19);
+  // a sobra de ontem baixa a meta de hoje; a falta sobe — só na virada
+  const sobrou = C.metaDoDia({ metaMes: 200000, vendidoAteOntem: 140000,
+    hoje: '2026-11-16', feriados: fer });
+  const faltou = C.metaDoDia({ metaMes: 200000, vendidoAteOntem: 100000,
+    hoje: '2026-11-16', feriados: fer });
+  eq('vendeu mais ontem, a meta de hoje cai', sobrou.metaDia < faltou.metaDia, true);
+}
+eq('a meta do dia sai de uma conta, não de quem gravou primeiro',
+  /const r = C\.metaDoDia\(\{\n\s*metaMes, vendidoAteOntem, hoje: dia/.test(appG), true);
+eq('e o registro gravado é só histórico',
+  /só como histórico/.test(appG), true);
+eq('a meta do dia da tela de Metas é a mesma do painel',
+  /mt\.metaDia = eqRel\.meta\.metaDia;/.test(appG), true);
+eq('o total da equipe não depende do cadastro de vendedores estar sincronizado',
+  /A lista de vendedores agora só serve para dar NOME às linhas\./.test(appG), true);
 eq('o painel principal mostra a meta da EQUIPE',
   /'Meta do mês · equipe'/.test(appG) && /'Vendido pela equipe'/.test(appG), true);
 eq('com atingimento, meta do dia e falta do dia',
@@ -609,7 +728,15 @@ eq('P azul, G vermelho e Avulso verde',
   /\.tipo-av\{--tipo:#00A389/.test(idxHtml), true);
 eq('a cor pinta a área inteira do item, não só o botão',
   /class: 'area-tipo tipo-' \+ TIPO_CLASSE\[item\.tamanho\]/.test(pedT) &&
-  /\.area-tipo \.stepper\{border-left:4px solid var\(--tipo\)\}/.test(idxHtml), true);
+  /\.area-tipo\{[^}]*background:color-mix\(in srgb,var\(--tipo\) 12%,#fff\)/.test(idxHtml), true);
+// o botão não selecionado também já nasce na cor do tipo (nada de botão branco)
+eq('o botão do tipo já vem colorido antes de ser escolhido',
+  /\.btn-tam\.tipo-p,\.btn-tam\.tipo-g,\.btn-tam\.tipo-av\{\n\s*background:color-mix/.test(idxHtml), true);
+eq('e selecionado fica inteiro na cor',
+  /\.btn-tam\.ativo\.tipo-p,[\s\S]{0,120}background:var\(--tipo\);border:2\.5px solid var\(--tipo-escuro\)/.test(idxHtml), true);
+eq('os campos do item perdem o azul genérico',
+  /\.area-tipo \.stepper\{border:2px solid var\(--tipo\)/.test(idxHtml) &&
+  /\.area-tipo \.btn-step\{border:2px solid var\(--tipo\)/.test(idxHtml), true);
 eq('e o botão de incluir também', /btn grow btn-incluir tipo-/.test(pedT), true);
 eq('trocar o tipo redesenha a área na hora',
   /onclick: \(\) => \{ item\.tamanho = t; formQtde\(\); \}/.test(pedT), true);
