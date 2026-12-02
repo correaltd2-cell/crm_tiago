@@ -4543,7 +4543,9 @@
       const meus = extras.filter(doAno);
       wrap.appendChild(el('div', { class: 'row space mt16' },
         el('h4', null, 'Dias parados cadastrados'),
-        el('button', { class: 'btn', onclick: () => novo() }, '+ Adicionar dia')));
+        el('div', { class: 'row gap8' },
+          el('button', { class: 'btn-mini', onclick: () => novoPeriodo() }, '+ Período'),
+          el('button', { class: 'btn', onclick: () => novo() }, '+ Dia'))));
       wrap.appendChild(el('div', { class: 'col gap4 mt4' },
         meus.length ? meus.map(f => el('div', { class: 'hist-linha' },
           el('span', null, dataBR(f.data) + ' · ' + (f.nome || 'Dia parado')),
@@ -4556,6 +4558,59 @@
             }
           }, ico('lixeira'))))
           : el('p', { class: 'vazio' }, 'Nenhum dia parado cadastrado para ' + ano + '.')));
+    }
+    // PERÍODO PARADO: recesso de fim de ano, férias coletivas, semana de Carnaval.
+    // Em vez de cadastrar dia por dia, cadastra de uma data até outra — o app
+    // guarda só os dias ÚTEIS do intervalo (fim de semana e feriado nacional já
+    // saem sozinhos da conta, não precisa repetir).
+    function novoPeriodo() {
+      const de = el('input', { class: 'input big', type: 'date', value: hojeISO() });
+      const ate = el('input', { class: 'input big', type: 'date', value: hojeISO() });
+      const nm = el('input', { class: 'input big', placeholder: 'Motivo (ex.: recesso de fim de ano)' });
+      const previa = el('p', { class: 'campo-box-ajuda mt8' });
+      const contar = () => {
+        const lista = diasDoPeriodo(de.value, ate.value);
+        previa.textContent = !lista.length
+          ? 'Nenhum dia útil neste intervalo.'
+          : lista.length + ' dia(s) útil(eis) sairão da conta da meta: ' +
+            lista.slice(0, 6).map(dataBR).join(', ') + (lista.length > 6 ? '…' : '');
+      };
+      de.onchange = contar; ate.onchange = contar; contar();
+      const mm = modal(el('div', { class: 'col gap8' },
+        el('p', { class: 'sub' },
+          'Tudo que estiver no intervalo deixa de contar como dia útil. ' +
+          'Serve para recesso, férias coletivas ou a semana em que a equipe não roda.'),
+        el('label', { class: 'campo' }, el('span', { class: 'sub' }, 'De'), de),
+        el('label', { class: 'campo' }, el('span', { class: 'sub' }, 'Até (inclusive)'), ate),
+        nm, previa,
+        el('button', {
+          class: 'btn big w100', onclick: () => {
+            const dias = diasDoPeriodo(de.value, ate.value);
+            if (!dias.length) return toast('Nenhum dia útil nesse intervalo.', 'erro');
+            const nome = nm.value.trim() || 'Período parado';
+            const lista = feriadosExtra().filter(f => dias.indexOf(typeof f === 'string' ? f : f.data) < 0);
+            for (const d of dias) lista.push({ data: d, nome });
+            salvar(lista);
+            mm.fechar();
+            toast(dias.length + ' dia(s) parado(s) cadastrado(s).');
+            render();
+          }
+        }, rot('salvar', 'Salvar período'))), { titulo: 'Período parado' });
+    }
+    // dias ÚTEIS do intervalo (sem fim de semana e sem feriado nacional)
+    function diasDoPeriodo(ini, fim) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ini || '') || !/^\d{4}-\d{2}-\d{2}$/.test(fim || '')) return [];
+      if (fim < ini) return [];
+      const out = [];
+      const d = new Date(ini + 'T12:00:00'), ate = new Date(fim + 'T12:00:00');
+      let guarda = 0;
+      while (d <= ate && guarda++ < 400) {
+        const a3 = d.getFullYear(), m3 = d.getMonth() + 1, dd = d.getDate();
+        if (C.ehDiaUtil(a3, m3, dd, C.feriadosDoAno(a3)))
+          out.push(a3 + '-' + String(m3).padStart(2, '0') + '-' + String(dd).padStart(2, '0'));
+        d.setDate(d.getDate() + 1);
+      }
+      return out;
     }
     function novo() {
       const dt = el('input', { class: 'input big', type: 'date', value: hojeISO() });

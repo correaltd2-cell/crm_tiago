@@ -211,6 +211,33 @@ eq('dá para trocar o preço no cadastro do produto',
 eq('nome da tabela na tela', C.nomeTabela('saojoao'), 'Tabela São João');
 eq('tabela desconhecida cai na Simples', C.nomeTabela('xx'), 'Tabela Simples');
 
+console.log('Recesso de fim de ano (a equipe para no dia 20):');
+{
+  // dezembro/2026: 19 é sábado e 20 é domingo, então o último dia de trabalho
+  // é sexta-feira 18. Do 21 em diante nada conta como dia útil.
+  const recesso = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24',
+    '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'];
+  eq('dezembro tinha 22 dias úteis', C.diasUteisDoMes('2026-12'), 22);
+  eq('com o recesso cadastrado, passa a ter 14', C.diasUteisDoMes('2026-12', recesso), 14);
+  eq('o último dia útil de dezembro é 18/12 (sexta)', (() => {
+    for (let d = 31; d >= 1; d--)
+      if (C.ehDiaUtil(2026, 12, d, C.feriadosDoAno(2026, recesso))) return '2026-12-' + d;
+    return null;
+  })(), '2026-12-18');
+  eq('o dia 20 não conta (domingo)', C.ehDiaUtil(2026, 12, 20, C.feriadosDoAno(2026, recesso)), false);
+  eq('nem o 21, que é segunda', C.ehDiaUtil(2026, 12, 21, C.feriadosDoAno(2026, recesso)), false);
+  eq('mas o 18 conta', C.ehDiaUtil(2026, 12, 18, C.feriadosDoAno(2026, recesso)), true);
+  eq('o Natal já saía sozinho e não é cadastrado duas vezes',
+    recesso.indexOf('2026-12-25'), -1);
+  // e a meta do dia sobe, porque sobram menos dias para vender
+  const comRecesso = C.metaDoDia({ metaMes: 200000, vendidoAteOntem: 0,
+    hoje: '2026-12-02', feriados: recesso });
+  const semRecesso = C.metaDoDia({ metaMes: 200000, vendidoAteOntem: 0, hoje: '2026-12-02' });
+  eq('sobram 13 dias úteis a partir de 02/12', comRecesso.uteisRestantes, 13);
+  eq('e a meta do dia sobe de 9.523,81 para 15.384,62',
+    semRecesso.metaDia + ' → ' + comRecesso.metaDia, '9523.81 → 15384.62');
+}
+
 console.log('Rotas por cidade (as 9 de verdade):');
 eq('são 9 rotas', C.ROTAS_NOMES.length, 9);
 eq('e 117 cidades no total',
@@ -545,6 +572,17 @@ eq('4 opções no cadastro (ambas, simples, lucro, saojoao)', C.TABELAS_PERMITID
 // navegador: a garantia fica aqui, no código-fonte que gera cada peça.
 const fs = require('fs'), path = require('path');
 const lerPub = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+console.log('Recesso: a tela de feriados:');
+{
+  const appR = lerPub('public/js/app.js');
+  eq('dá para cadastrar um PERÍODO parado de uma vez', /function novoPeriodo\(\)/.test(appR), true);
+  eq('e o período guarda só os dias úteis do intervalo',
+    /function diasDoPeriodo\(ini, fim\)/.test(appR) &&
+    /C\.ehDiaUtil\(a3, m3, dd, C\.feriadosDoAno\(a3\)\)/.test(appR), true);
+  eq('com prévia de quantos dias saem da conta',
+    /dia\(s\) útil\(eis\) sairão da conta da meta/.test(appR), true);
+}
 
 console.log('Sugestão de mercadorias — a tela:');
 // a tela não pode movimentar estoque: só planeja
