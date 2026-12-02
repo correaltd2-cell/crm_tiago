@@ -803,7 +803,7 @@ eq('com um vendedor só, não existe placar de equipe',
 eq('a linha do próprio vendedor fica destacada', /l\.id === euId \? ' eu' : ''/.test(appEq), true);
 eq('e aparece também na tela de metas dos relatórios',
   /const eq = blocoEquipe\(mes, metaMes, placar\);/.test(appEq) &&
-  /const eqRel = blocoEquipe\(mes, metaMes, plRel\);/.test(appEq), true);
+  /const blocoVend = blocoEquipe\(mes, metaMes, plRel\);/.test(appEq), true);
 eq('o placar da equipe tem estilo próprio', /\.painel-equipe\{/.test(idxHtml), true);
 
 console.log('\nGIFT COLLECTION (produto em display):');
