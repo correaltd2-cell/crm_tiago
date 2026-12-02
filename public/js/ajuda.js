@@ -148,7 +148,7 @@ Antes, quando saía uma versão nova, o aplicativo se recarregava sozinho ao vol
 
 COMISSÕES (regras)
 • Cliente NOVO (nunca comprou): 15% no primeiro pedido, em qualquer tabela.
-• Reposição (já comprou antes): depende da TABELA do pedido — Tabela Simples 10% · LUCRO PRESUMIDO 8,75%.
+• Reposição (já comprou antes): depende da TABELA do pedido — Tabela Simples 10% · LUCRO PRESUMIDO 8,5% · TABELA SÃO JOÃO 8,5%. A comissão SEMPRE segue a tabela que foi usada naquele pedido, nunca a de outro. Os pedidos antigos ficam com a comissão que já estava gravada neles.
 • A comissão é calculada sobre o valor EFETIVAMENTE VENDIDO (devoluções e quebras já abatidas).
 • RECEBIMENTO: a venda de um mês é recebida no MÊS SEGUINTE (ex.: vendeu em junho, recebe em julho).
 • EXCEÇÃO CLAMED (regra dos 45 dias com fechamento no dia 15): venda feita ATÉ O DIA 15 entra no fechamento e cai no DIA 15 DO MÊS SEGUINTE. Venda feita DEPOIS DO DIA 15 perde o fechamento e só cai no DIA 15 DE DOIS MESES DEPOIS. Exemplos: vendeu 10/08 → recebe 15/09; vendeu 25/08 → recebe 15/10.
@@ -191,7 +191,57 @@ LOGIN E SENHA
 PROBLEMAS COMUNS
 • "Não aparecem os clientes": toque no selo no topo → "Sincronizar agora" (precisa de internet na primeira vez).
 • "O app está desatualizado": feche e abra de novo — ele se atualiza sozinho.
-• Sem internet o aplicativo funciona normal; o que fizer é enviado quando o sinal voltar.`;
+• Sem internet o aplicativo funciona normal; o que fizer é enviado quando o sinal voltar.
+
+NOVIDADES DESTA VERSÃO
+
+TOTAL DE PLACAS DO PEDIDO
+Toda vez que você fecha um pedido, aparece em destaque "TOTAL: N PLACAS UTILIZADAS". Esse número é a soma de TODAS as placas deixadas no cliente: placa pequena e grande somam juntas, coleções diferentes somam juntas e a MESMA coleção pedida duas vezes soma de novo. Exemplo: 2 da coleção A + 1 da B + 3 da C + 8 de outras = 14 PLACAS. Isso NÃO é a quantidade de itens nem de coleções diferentes — é placa física mesmo, o que você tira do carro. O avulso fica de fora da conta porque é vendido por unidade, não por placa (ele aparece à parte). O total sai na conferência, na tela do pedido, no talão em PDF e no cupom de 58 mm.
+
+TABELA SÃO JOÃO
+Agora existe uma terceira tabela de preço, além da Simples e do Lucro Presumido: a TABELA SÃO JOÃO. Ela tem SÓ DOIS produtos — Brag a R$ 11,85 e BRP a R$ 9,21. Escolhendo essa tabela no pedido, só esses dois aparecem na busca de produto; os outros nem entram na lista. É uma tabela independente: nada de preço das outras tabelas se mistura com ela. A comissão dela é 8,5%. Se quiser travar um cliente nessa tabela, é em CLIENTES → Editar → "Tabela de preço permitida neste cliente" → "Somente Tabela São João". Para mudar o preço desses dois produtos nela: MAIS → Admin → Produtos → campo "Preço Tabela São João".
+
+COMISSÃO POR TABELA
+Tabela Simples 10% · Lucro Presumido 8,5% · Tabela São João 8,5% · cliente novo (primeira compra) continua 15% em qualquer tabela. A comissão de cada pedido usa a porcentagem da tabela DAQUELE pedido. O Lucro Presumido era 8,75% e passou para 8,5%; os pedidos antigos ficam com a comissão que já estava gravada neles.
+
+FECHAMENTO: ASSINATURA E QUEM RECEBEU
+A ordem agora é: 1) fez o pedido → 2) COLETAR ASSINATURA → 3) INFORMAR QUEM RECEBEU → pronto. Assim que você confirma a assinatura, o app já abre sozinho o campo do nome de quem recebeu — não precisa procurar o botão. E o botão "ASSINATURA COLETADA" não reabre mais a prancheta num toque: ele pergunta antes se você quer mesmo coletar de novo. Antes, um encostão nesse botão mandava você de volta para a assinatura no meio do fechamento.
+
+BUSCA DE PRODUTO NO ANDROID
+Ao adicionar um item, o teclado não sobe mais sozinho no celular: a lista de produtos aparece inteira primeiro. Quando você toca no campo e digita (ex.: "brag"), o resultado aparece LOGO ABAIXO do campo, dentro do campo de visão, acima do teclado — sem precisar rolar a tela. A janela do app passou a usar a altura que SOBRA da tela, então nada mais fica escondido atrás do teclado.
+
+METAS: UMA SÓ PARA A EQUIPE
+A meta é UMA, da equipe (R$ 200.000 por mês), e a venda dos dois vendedores abate a mesma meta. A META DE HOJE é a mesma para o Gustavo e para o Denilson, e vem desta conta: (meta do mês − o que a equipe vendeu até ONTEM) ÷ dias úteis que ainda faltam. Como as vendas de hoje ficam de fora, o número NÃO muda durante o dia: o que sobrou ou faltou hoje entra no ajuste de amanhã. Sábado, domingo e feriado não contam como dia útil (os feriados nacionais de 2026, inclusive 20 de novembro, já estão no sistema; dias parados próprios ficam em MAIS → Feriados). Os indicadores de cada vendedor (vendido no mês, vendido no dia, pedidos e quanto ele representa da meta) continuam aparecendo separados.
+
+AS 9 ROTAS
+As rotas agora são as de verdade, por cidade: 1) Passo Fundo e região · 2) Erechim e região · 3) Tapejara · 4) Santa Rosa · 5) Frederico Westphalen · 6) Concórdia · 7) Chapecó · 8) São Miguel do Oeste · 9) Joaçaba. São 117 cidades no total, e o sistema descobre a rota do cliente pela CIDADE do cadastro — não precisa de GPS. Em CLIENTES você filtra por ROTA e por CIDADE (botão Filtros), e na montagem da rota do dia também. Em MAIS → ROTAS FEITAS dá para consultar os dias já rodados, filtrando por rota, por mês e por vendedor.
+
+VISITA NÃO É VENDA
+O app passou a separar duas coisas que antes se misturavam:
+• ATENDIMENTO — conta da ÚLTIMA VISITA, tenha dado pedido ou não.
+• COMPRAS — conta do ÚLTIMO PEDIDO de verdade.
+O farol (verde/amarelo/vermelho) e o "em dia / atrasado" agora falam do ATENDIMENTO. Exemplo: cliente que não compra há 900 dias mas foi visitado há 5 dias aparece como ATENDIMENTO EM DIA e, logo abaixo, SEM PEDIDO HÁ 900 DIAS. Assim você não perde viagem indo de novo num cliente que acabou de ser atendido, e continua enxergando quem está sendo visitado mas não compra. Visitar sem pedido atualiza só a visita; o histórico de compras fica intacto. Na ficha do cliente tem o painel "Atendimento e compras" com as duas datas e os dois status.
+• SELO DE PRIORIDADE: ele marca quem ainda PRECISA de atendimento, então sai sozinho assim que o cliente é atendido — mesmo que a visita não tenha virado pedido.
+• REFERÊNCIA DO ÚLTIMO PEDIDO: na ficha do cliente tem o botão "Informar referência de pedido". Serve para cliente novo ou para histórico que não veio na migração: você informa a DATA do último pedido ou quantos DIAS ele está sem comprar, e o acompanhamento passa a ter um ponto de partida. Isso NÃO lança venda, não entra na meta e não aparece no histórico de pedidos — é só referência, e some assim que existir um pedido de verdade.
+
+SUGESTÃO DE MERCADORIAS (MAIS → Sugestão de mercadorias)
+Para saber quanto levar no carro antes de sair para a rota:
+1. Toque em "Novo planejamento de rota", dê um nome e escolha a data.
+2. "Pesquisar e adicionar clientes": procure por nome, cidade ou CNPJ, ou filtre por ROTA e CIDADE e use "Adicionar todos os que estão filtrados" para jogar a rota inteira de uma vez. Dá para tirar cliente da lista a qualquer momento.
+3. Escolha a base do cálculo (último pedido, últimos 2, 3 ou 5) e toque em "GERAR SUGESTÃO DE MERCADORIAS".
+4. O app lê o HISTÓRICO REAL de pedidos de cada cliente escolhido e mostra, coleção por coleção e separando PLACA PEQUENA de PLACA GRANDE, quantas placas levar — mais o total geral. A conta é a média do que cada cliente costuma levar, arredondada para cima (faltar mercadoria custa venda, sobrar só custa espaço no carro). Cliente sem histórico de pedido não entra na conta e o app avisa quantos são.
+5. Em cada linha, "N cliente(s) na conta" mostra DE QUAIS CLIENTES veio aquela quantidade.
+6. Dá para ALTERAR qualquer quantidade à mão (sugeriu 10 e você quer levar 15: é só digitar). A linha fica marcada como "alterado" e mostra o que o sistema tinha sugerido. "Desfazer as alterações manuais" volta tudo.
+7. "Salvar planejamento" guarda a rota, os clientes, as quantidades sugeridas e as suas alterações. Dá para sair e voltar depois, abrir de novo, editar e gerar a sugestão outra vez.
+8. "Relatório para separar o estoque" gera um PDF com as mercadorias, o tamanho das placas, a quantidade a levar, de quais clientes veio cada quantidade, o total de placas e a lista dos clientes da rota.
+ATENÇÃO: isso é SÓ PLANEJAMENTO. Não baixa estoque, não cria pedido e não mexe em nada do histórico. A mercadoria só se movimenta quando o pedido é registrado, como sempre.
+
+CORES DAS PLACAS
+Placa pequena, placa grande e avulso ganharam cores fortes e bem diferentes: a cor pinta o botão inteiro e a área toda do item (faixa, campos, calculadora e botão de incluir). Placa grande é VERMELHA, avulso é VERDE-ÁGUA e placa pequena é AZUL. Bate o olho e você já sabe o que está lançando.
+
+RAZÃO SOCIAL
+Nas listas de clientes aparece a razão social embaixo do nome de uso, para conferir a empresa certa sem precisar abrir o cadastro.
+`;
 
   // ---------- chat ----------
   const LS_CHAT = 'ns_ajuda_chat';

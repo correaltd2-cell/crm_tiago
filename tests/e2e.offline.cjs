@@ -77,7 +77,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
   }, seed);
 
   let ok = 0, fail = 0;
-  const check = (nome, cond) => { if (cond) { ok++; console.log('  ✓', nome); } else { fail++; console.error('  ✗', nome); } };
+  const check = (nome, cond, extra) => { if (cond) { ok++; console.log('  ✓', nome); } else { fail++; console.error('  ✗', nome, extra == null ? '' : ('\n      ' + extra)); } };
 
   // Incluir item no pedido agora PEDE CONFIRMAÇÃO (modal na cor do tipo de
   // placa). Este atalho responde "confirmar" para os testes que só querem o
@@ -235,11 +235,14 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
   const btnAss = page.locator('.ns-overlay').last().locator('.btn-assinar');
   check('botão COLETAR ASSINATURA aparece na tela do pedido',
     (await btnAss.textContent()).includes('COLETAR ASSINATURA'));
-  check('e é o último botão da sequência de ações', await page.evaluate(() => {
+  // a ordem na tela é a ordem do processo: assinatura ANTES de quem recebeu
+  check('a assinatura vem antes de "quem recebeu" na sequência', await page.evaluate(() => {
     const modal = document.querySelectorAll('.ns-overlay')[document.querySelectorAll('.ns-overlay').length - 1];
     const bs = Array.from(modal.querySelectorAll('button'))
       .filter(b => /PDF|Imprimir cupom|Editar pedido|quem recebeu|Recebido por|ASSINATURA/.test(b.textContent));
-    return bs[bs.length - 1].classList.contains('btn-assinar');
+    const iAss = bs.findIndex(b => b.classList.contains('btn-assinar'));
+    const iRec = bs.findIndex(b => /quem recebeu|Recebido por/.test(b.textContent));
+    return iAss >= 0 && iRec >= 0 && iAss < iRec && iRec === bs.length - 1;
   }));
 
   await btnAss.click();
@@ -669,8 +672,8 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
     Math.abs(pedDesc.desc - brutoDesc * 0.1) < 0.02);
   check('total do pedido já é o líquido (com o desconto abatido)',
     Math.abs(pedDesc.total - brutoDesc * 0.9) < 0.02);
-  // a % vem da tabela do pedido: Simples 10% · Lucro Presumido 8,75%
-  const pctEsperado = pedDesc.tabela === 'lucro' ? 8.75 : 10;
+  // a % vem da tabela do pedido: Simples 10% · Lucro Presumido 8,5% · São João 8,5%
+  const pctEsperado = pedDesc.tabela === 'lucro' ? 8.5 : 10;
   check('comissão é calculada sobre o valor com desconto, na % da tabela',
     Math.abs(pedDesc.comissao - pedDesc.total * pctEsperado / 100) < 0.02);
   check('a visita (que alimenta meta e painel) usa o valor líquido',
@@ -1164,10 +1167,10 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
     cli: JSON.parse(localStorage.getItem('ns_c_clientes'))[0]
   }));
   check('pedido negativo salvo: total −58,00', ret.pedido.total_valor === -58);
-  // cliente Clamed = Lucro Presumido → 8,75%
+  // cliente Clamed = Lucro Presumido → 8,5%
   if (process.env.DBG) console.log('CRED', ret.pedido.tabela, ret.visita.comissao_pct, ret.visita.comissao_valor);
   check('crédito abate na comissão na % da tabela do pedido',
-    ret.visita.comissao_pct === (ret.pedido.tabela === 'lucro' ? 8.75 : 10) &&
+    ret.visita.comissao_pct === (ret.pedido.tabela === 'lucro' ? 8.5 : 10) &&
     Math.abs(ret.visita.comissao_valor - (-58 * ret.visita.comissao_pct / 100)) < 0.02);
   check('pedido só de recolhimento não conta como compra', ret.cli.ultimo_pedido_em == null);
   const pdfRet = await page.evaluate(async () => {
@@ -1204,7 +1207,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
   check('edição: total recalculado (\u221272,50) e prazo trocado para 45 dias',
     ed.p.total_valor === -72.5 && ed.p.condicao_pagamento === '45 dias');
   check('edição: comissão recalculada mantendo a % da tabela',
-    ed.v.comissao_pct === (ed.p.tabela === 'lucro' ? 8.75 : 10) &&
+    ed.v.comissao_pct === (ed.p.tabela === 'lucro' ? 8.5 : 10) &&
     Math.abs(ed.v.comissao_valor - (-72.5 * ed.v.comissao_pct / 100)) < 0.02);
   check('edição: assinatura e assinante preservados, itens sem duplicar',
     !!ed.p.assinatura && ed.p.assinante_nome === 'Maria Souza' && ed.nItens === 1);
@@ -1663,8 +1666,24 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
   await page5.fill('.ns-modal input', 'farm');
   await page5.click('.ns-modal .item-lista');
   await page5.waitForSelector('text=Tabela de preço do pedido');
-  check('cliente sem restrição (padrão) continua com as duas tabelas',
-    (await page5.locator('.ns-modal .card-escolha').count()) === 2);
+  // agora são TRÊS: Simples, Lucro Presumido e a São João
+  check('cliente sem restrição (padrão) vê as três tabelas',
+    (await page5.locator('.ns-modal .card-escolha').count()) === 3);
+  check('e a Tabela São João está entre elas',
+    (await page5.locator('.ns-modal .card-escolha').allTextContents())
+      .some(t => t.includes('Tabela São João')));
+  // na São João só aparecem Brag e BRP
+  await page5.click('text=Tabela São João');
+  await page5.click('text=+ Adicionar produto');
+  await page5.waitForSelector('.lista-busca .item-lista', { timeout: 5000 }).catch(() => {});
+  await page5.waitForTimeout(350);
+  const prodsSJ = await page5.locator('.lista-busca .item-lista').allTextContents();
+  check('a Tabela São João mostra só Brag e BRP', prodsSJ.length === 2 &&
+    prodsSJ.some(t => t.includes('BRAG')) && prodsSJ.some(t => t.includes('BRP')),
+    'lista: ' + JSON.stringify(prodsSJ));
+  check('com o preço especial de 11,85 no Brag',
+    prodsSJ.some(t => t.includes('11,85')));
+  check('e 9,21 no BRP', prodsSJ.some(t => t.includes('9,21')));
   await page5.close();
 
   // ── sincronização econômica (cota de leitura do Firestore) ──
@@ -2026,7 +2045,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
   check('e a prioridade sai sozinha depois que o pedido é tirado',
     await page10.evaluate(() => !window.NSDB.all('clientes')[0].prioridade));
 
-  // ══ aba Clientes: último pedido à vista e atraso contado por DIAS SEM PEDIDO ══
+  // ══ VISITA NÃO É VENDA: atendimento e compras são duas contas separadas ══
   await page10.evaluate(() => {
     document.querySelectorAll('.ns-overlay').forEach(o => o.remove());
     const atras = (d) => {
@@ -2034,9 +2053,9 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
       return x.toISOString().slice(0, 10);
     };
     const c = window.NSDB.all('clientes')[0];
-    // classe B = ciclo de 60 dias. 132 dias sem pedido = bem atrasado.
-    // A ÚLTIMA VISITA é de ontem de propósito: pela régua antiga ele apareceria
-    // "em dia", e é justamente isso que não pode mais acontecer.
+    // classe B = ciclo de 60 dias. 132 dias SEM COMPRAR, mas VISITADO ONTEM:
+    // o atendimento está em dia (ele acabou de ser atendido) e as compras estão
+    // paradas. As duas informações têm de aparecer, cada uma no seu lugar.
     window.NSDB.update('clientes', c.id, {
       classe: 'B', ultimo_pedido_em: atras(132), ultima_visita_em: atras(1),
       prioridade: false
@@ -2058,10 +2077,42 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
   check('a lista de clientes mostra a DATA do último pedido',
     /\d{2}\/\d{2}\/\d{4}/.test(cartaoCli.faixa));
   check('e mostra os DIAS sem pedido', cartaoCli.faixa.includes('132 dias'));
-  check('o atraso é contado pelos dias sem pedido, não pela visita',
-    cartaoCli.selo === '132d sem pedido');
-  check('e o farol fica vermelho mesmo tendo sido visitado ontem',
-    cartaoCli.vermelha && cartaoCli.farol);
+  check('visitado ontem = ATENDIMENTO em dia, mesmo sem comprar há 132 dias',
+    cartaoCli.selo === 'em dia');
+  check('mas a faixa do último pedido continua vermelha (compras paradas)',
+    cartaoCli.vermelha);
+  check('e o farol do atendimento NÃO fica vermelho', !cartaoCli.farol);
+  // a ficha mostra as duas coisas lado a lado, sem confundir
+  await page10.click('#view .item-lista .grow');
+  await page10.waitForTimeout(400);
+  const acTxt = (await page10.locator('.ac-painel').textContent()).replace(/\s+/g, ' ');
+  check('a ficha separa última visita de último pedido',
+    acTxt.includes('Última visita') && acTxt.includes('Último pedido'));
+  check('atendimento em dia na ficha', acTxt.includes('ATENDIMENTO EM DIA'));
+  check('e compras paradas há 132 dias na ficha', acTxt.includes('SEM PEDIDO HÁ 132D'));
+  check('a ficha explica que visita não é venda', acTxt.includes('Visita não é venda'));
+  // referência do último pedido informada à mão: não cria venda
+  await page10.click('button:has-text("Informar referência de pedido")');
+  await page10.waitForTimeout(300);
+  check('dá para informar a referência do último pedido',
+    (await page10.locator('input[type=number]').count()) > 0);
+  const pedAntes = await page10.evaluate(() => window.NSDB.all('pedidos').length);
+  await page10.locator('.ns-overlay').last().locator('input[type=number]').fill('45');
+  await page10.locator('button:has-text("Salvar referência")').click();
+  await page10.waitForTimeout(400);
+  check('a referência NÃO cria pedido nenhum',
+    (await page10.evaluate(() => window.NSDB.all('pedidos').length)) === pedAntes);
+  check('e fica gravada só como referência',
+    await page10.evaluate(() => {
+      const c = window.NSDB.all('clientes')[0];
+      return c.ref_dias_sem_pedido === 45 && !!c.ref_informada_em;
+    }));
+  await page10.evaluate(() => document.querySelectorAll('.ns-overlay').forEach(o => o.remove()));
+  // tira a referência para não atrapalhar as conferências seguintes
+  await page10.evaluate(() => {
+    const c = window.NSDB.all('clientes')[0];
+    window.NSDB.update('clientes', c.id, { ref_dias_sem_pedido: null, ref_informada_em: null });
+  });
 
   // cliente que comprou dentro do ciclo continua em dia
   await page10.evaluate(() => {
@@ -2079,12 +2130,13 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
   });
   check('quem comprou dentro do ciclo fica em dia', emDia.selo === 'em dia' && emDia.verde);
 
-  // o painel usa a MESMA régua, para "atrasado" não significar duas coisas
-  check('o painel conta o atraso pela mesma régua (dias sem pedido)',
+  // o painel continua mostrando quanto tempo faz que o cliente não compra
+  check('o painel mostra os dias sem pedido',
     await page10.evaluate(() => {
       const atras = (d) => { const x = new Date(); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
       const c = window.NSDB.all('clientes')[0];
-      window.NSDB.update('clientes', c.id, { ultimo_pedido_em: atras(132), ultima_visita_em: atras(1) });
+      // sem visita recente: aí sim ele está atrasado NO ATENDIMENTO também
+      window.NSDB.update('clientes', c.id, { ultimo_pedido_em: atras(132), ultima_visita_em: atras(132) });
       return true;
     }));
   await page10.click('#tabs button[data-v=dash]');
@@ -2501,10 +2553,14 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
 
   // o alvo do dia ficou gravado na data e não muda quando a equipe vende
   const congelada = await page12.evaluate(() => {
-    const hoje = window.NSApp.dataDoDia ? null : null;
     const d = new Date();
     const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     const antes = window.NSDB.config('meta_dia_fixa_' + iso, null);
+    const num = (t) => {
+      const m = /Vendido hoje pela equipe\s*R\$\s*([\d.]+),(\d{2})/.exec(t);
+      return m ? Number(m[1].replace(/\./g, '') + '.' + m[2]) : null;
+    };
+    const diaAntes = num(((document.querySelector('.painel-meta') || {}).textContent || '').replace(/\s+/g, ' '));
     // vende MUITO hoje: a meta do dia não pode se mexer
     const c = window.NSDB.all('clientes')[0];
     window.NSDB.insert('pedidos', {
@@ -2515,15 +2571,17 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/sv
     });
     window.NSApp.nav('dash');
     const depois = window.NSDB.config('meta_dia_fixa_' + iso, null);
-    const txt = (document.querySelector('.painel-meta') || {}).textContent || '';
-    return { antes, depois, iso, txt: txt.replace(/\s+/g, ' ') };
+    const txt = ((document.querySelector('.painel-meta') || {}).textContent || '').replace(/\s+/g, ' ');
+    return { antes, depois, iso, txt, diaAntes, diaDepois: num(txt) };
   });
   check('a meta do dia fica gravada na data', !!(congelada.antes && congelada.antes.valor != null));
   check('e NÃO muda depois de a equipe vender no mesmo dia',
     congelada.depois && congelada.antes &&
     Number(congelada.depois.valor) === Number(congelada.antes.valor));
-  check('a venda do dia aparece somada para a equipe',
-    congelada.txt.includes('R$ 50.000,00'));
+  check('a venda do dia entra no total da equipe (somou os 50.000)',
+    congelada.diaDepois != null && congelada.diaAntes != null &&
+    Math.round(congelada.diaDepois - congelada.diaAntes) === 50000,
+    'antes ' + congelada.diaAntes + ' · depois ' + congelada.diaDepois);
   check('e o app mostra que passou da meta de hoje',
     congelada.txt.includes('Passou da meta de hoje em'));
 

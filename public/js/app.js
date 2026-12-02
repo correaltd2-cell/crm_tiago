@@ -1254,17 +1254,21 @@
     const c = DB.byId('clientes', clienteId);
     if (!c) return;
     const vs = DB.all('visitas').filter(v => v.cliente_id === clienteId && v.realizada);
-    const maior = (a, b2) => (!a ? b2 : (!b2 ? a : (a > b2 ? a : b2)));
     const ultVis = vs.reduce((m, v) => (v.data_visita > m ? v.data_visita : m), '') || null;
     const ultPed = vs.filter(v => v.fez_pedido && Number(v.valor_pedido) > 0)
       .reduce((m, v) => (v.data_visita > m ? v.data_visita : m), '') || null;
-    // O recálculo só AVANÇA as datas; nunca apaga o que já estava lá. Antes ele
-    // regravava tudo a partir da tabela de visitas: cliente cujo histórico veio
-    // da migração (sem linha de visita) perdia a data do último pedido.
-    const ult = maior(ultVis, c.ultima_visita_em || null);
-    const ped = maior(ultPed, c.ultimo_pedido_em || null);
+    // O recálculo manda nas datas que SAÍRAM DE UMA VISITA do app: excluir um
+    // pedido tem mesmo de desfazer a data dele. Já a data que veio da MIGRAÇÃO
+    // não tem visita nenhuma por trás — antes o recálculo zerava o último
+    // pedido desses clientes e o histórico sumia. Agora ele só mexe no que é
+    // dele: se existe linha de visita naquela data, a data é do app.
+    const todas = DB.all('visitas').filter(v => v.cliente_id === clienteId);
+    const deFora = (d) => !!d && !todas.some(v => v.data_visita === String(d).slice(0, 10));
+    const ult = ultVis || (deFora(c.ultima_visita_em) ? c.ultima_visita_em : null);
+    const ped = ultPed || (deFora(c.ultimo_pedido_em) ? c.ultimo_pedido_em : null);
     let prox = null;
-    const base = maior(ult, ped);
+    // o ciclo conta do ATENDIMENTO mais recente (visita ou pedido)
+    const base = (!ult ? ped : (!ped ? ult : (ult > ped ? ult : ped)));
     if (base) { const d = new Date(base + 'T12:00:00'); d.setDate(d.getDate() + cicloDoCliente(c)); prox = d.toISOString().slice(0, 10); }
     const corpo = { ultima_visita_em: ult, ultimo_pedido_em: ped, proxima_visita_prevista: prox };
     // visitou hoje = foi atendido: o selo de prioridade sai
@@ -2263,6 +2267,10 @@
       el('span', { class: 'col' }, el('strong', null, titulo), desc ? el('span', { class: 'sub' }, desc) : null),
       ico('setaDir', 'ic-sm'));
     view.appendChild(item('grafico', 'Relatórios', 'Venda do dia, metas e redes', telaRelatorios));
+    view.appendChild(item('rota', 'Rotas feitas',
+      'Histórico das rotas rodadas, filtrado por região', telaRotasFeitas));
+    view.appendChild(item('caixa', 'Sugestão de mercadorias',
+      'Quanto levar no carro para a rota, pelo histórico dos clientes', telaSugestao));
     view.appendChild(item('documento', 'Exportar em PDF e Excel', 'Clientes e pedidos, com ou sem filtros', telaExportar));
     view.appendChild(item('dinheiro', 'Financeiro', 'Caixa da empresa: receitas, despesas e comissões', telaFinanceiro));
     view.appendChild(item('pin', 'Geocodificar clientes', 'Localizar endereços no mapa', telaGeocode));
@@ -2603,6 +2611,513 @@
   // linhas zebradas e quebra de página automática.
   function gerarPDFTabela({ titulo, subtitulo, colunas, linhas }) {
     return window.NSPDF.gerarRelatorio({ titulo, subtitulo, colunas, linhas });
+  }
+
+  // ================= ROTAS FEITAS (histórico por região) =================
+  // O que já foi rodado, dia a dia, para consultar o histórico de atendimento e
+  // montar as próximas jornadas. Dá para filtrar por ROTA (as 9 oficiais), por
+  // mês e por vendedor — é a consulta das "rotas passadas por região".
+  function telaRotasFeitas() {
+    const s = sessao();
+    const wrap = el('div');
+    const f = { rota: '', mes: '', rep: '' };
+    const m = modal(wrap, { titulo: 'Rotas feitas', full: true });
+    render();
+
+    function diasRodados() {
+      const porDia = new Map();
+      for (const v of DB.all('visitas')) {
+        if (!v.realizada || !v.data_visita) continue;
+        const c = DB.byId('clientes', v.cliente_id);
+        if (!c) continue;
+        if (f.rep && v.representante_id !== f.rep) continue;
+        const rota = C.rotaDoCliente(c);
+        const chave = v.data_visita;
+        const d = porDia.get(chave) || { data: chave, visitas: [], rotas: new Map(), vendido: 0, comPedido: 0 };
+        d.visitas.push({ v, c, rota });
+        if (rota) d.rotas.set(rota, (d.rotas.get(rota) || 0) + 1);
+        if (v.fez_pedido && Number(v.valor_pedido) > 0) {
+          d.comPedido++; d.vendido = C.round2(d.vendido + Number(v.valor_pedido));
+        }
+        porDia.set(chave, d);
+      }
+      let dias = [...porDia.values()];
+      if (f.rota) dias = dias.filter(d => d.rotas.has(f.rota));
+      if (f.mes) dias = dias.filter(d => d.data.slice(0, 7) === f.mes);
+      return dias.sort((a2, b2) => b2.data.localeCompare(a2.data));
+    }
+
+    function render() {
+      wrap.innerHTML = '';
+      const todas = DB.all('visitas').filter(v => v.realizada && v.data_visita);
+      const meses = Array.from(new Set(todas.map(v => v.data_visita.slice(0, 7)))).sort().reverse();
+      const rotasComVisita = C.ROTAS_NOMES.filter(n => todas.some(v => {
+        const c = DB.byId('clientes', v.cliente_id); return c && C.rotaDoCliente(c) === n;
+      }));
+      const reps = DB.all('representantes').filter(r => r.papel !== 'gestor');
+      const sel = (chave, rotulo, opcoes) => {
+        const e = el('select', { class: 'input' },
+          el('option', { value: '' }, rotulo),
+          opcoes.map(o => el('option', { value: o.v, selected: f[chave] === o.v ? '' : null }, o.t)));
+        e.onchange = () => { f[chave] = e.value; render(); };
+        return e;
+      };
+      wrap.appendChild(el('p', { class: 'sub' },
+        'Dias que já foram rodados, do mais recente para o mais antigo. ' +
+        'Filtre pela rota para ver o histórico de atendimento daquela região.'));
+      wrap.appendChild(el('div', { class: 'row gap8 mt8' },
+        sel('rota', 'Todas as rotas', rotasComVisita.map(n => ({ v: n, t: n }))),
+        sel('mes', 'Todos os meses', meses.map(mm => ({ v: mm, t: rotuloMes(mm) })))));
+      if (s.consolidado || (s.papel === 'gestor'))
+        wrap.appendChild(el('div', { class: 'row gap8 mt8' },
+          sel('rep', 'Todos os vendedores', reps.map(r => ({ v: r.id, t: r.nome })))));
+
+      const dias = diasRodados();
+      wrap.appendChild(el('div', { class: 'total-bar mt12' },
+        el('span', null, dias.length + ' dia(s) rodado(s)' + (f.rota ? ' em ' + f.rota : '')),
+        el('strong', null, C.fmtMoney(dias.reduce((t, d) => t + d.vendido, 0)))));
+
+      if (!dias.length) {
+        wrap.appendChild(el('p', { class: 'vazio' }, 'Nenhuma rota registrada com esses filtros.'));
+        return;
+      }
+      const box = el('div', { class: 'col gap8 mt8' });
+      for (const d of dias.slice(0, 120)) {
+        const nomesRotas = [...d.rotas.entries()].sort((a2, b2) => b2[1] - a2[1])
+          .map(([n, q]) => n + ' (' + q + ')').join(' · ');
+        const det = el('div', { class: 'sug-de-quem' });
+        box.appendChild(el('div', { class: 'item-lista' },
+          el('div', { class: 'grow', onclick: () => {
+            if (det.childElementCount) { det.innerHTML = ''; return; }
+            repor(det, el('div', { class: 'sug-de-quem-tit' }, 'Clientes atendidos'),
+              ...d.visitas
+                .filter(x => !f.rota || x.rota === f.rota)
+                .sort((a2, b2) => (a2.c.nome || '').localeCompare(b2.c.nome || '', 'pt-BR'))
+                .map(x => el('div', { class: 'row space sug-linha-cli' },
+                  el('span', null, nomeExib(x.c) + ' · ' + [x.c.cidade, x.c.uf].filter(Boolean).join('-')),
+                  el('strong', null, x.v.fez_pedido && Number(x.v.valor_pedido) > 0
+                    ? C.fmtMoney(Number(x.v.valor_pedido))
+                    : (x.v.motivo_sem_pedido || 'sem pedido')))));
+          } },
+            el('strong', null, dataBR(d.data) + ' · ' + d.visitas.length + ' visita(s)'),
+            el('span', { class: 'sub' }, nomesRotas || 'cidade fora das rotas'),
+            el('span', { class: 'sub' }, d.comPedido + ' com pedido · ' +
+              (d.visitas.length - d.comPedido) + ' sem pedido · ' + C.fmtMoney(d.vendido))),
+          det));
+      }
+      wrap.appendChild(box);
+    }
+  }
+
+  // ================= SUGESTÃO DE MERCADORIAS =================
+  // Planejamento do que levar no carro para atender uma rota. O sistema lê o
+  // HISTÓRICO REAL de pedidos dos clientes escolhidos e diz quantas placas de
+  // cada coleção separar, por tamanho.
+  // IMPORTANTE: é só planejamento. Não baixa estoque, não cria pedido e não
+  // encosta em nada do histórico — a movimentação continua saindo do pedido.
+  const PEDIDOS_BASE_PADRAO = 3;
+
+  function planejamentos() {
+    return DB.all('planejamentos')
+      .sort((a, b) => String(b.data || b.criado_em || '').localeCompare(String(a.data || a.criado_em || '')));
+  }
+  // histórico de pedidos de um cliente, do mais novo para o mais antigo
+  function pedidosDoCliente(clienteId) {
+    return DB.all('pedidos')
+      .filter(p => p.cliente_id === clienteId && p.status === 'concluido' &&
+        Number(p.total_valor || 0) > 0)
+      .sort((a, b) => String(b.data_pedido || '').localeCompare(String(a.data_pedido || '')));
+  }
+  // monta a sugestão a partir dos dados que já estão no app
+  function gerarSugestao(clienteIds, quantosPedidos) {
+    const clientes = clienteIds.map(id => DB.byId('clientes', id)).filter(Boolean)
+      .map(c => ({ id: c.id, nome: nomeExib(c) }));
+    const pedidosPorCliente = {};
+    const itensPorPedido = {};
+    for (const c of clientes) {
+      const peds = pedidosDoCliente(c.id);
+      pedidosPorCliente[c.id] = peds;
+      for (const p of peds.slice(0, Math.max(1, quantosPedidos || PEDIDOS_BASE_PADRAO)))
+        itensPorPedido[p.id] = DB.all('pedido_itens').filter(i => i.pedido_id === p.id);
+    }
+    return C.sugerirMercadorias({ clientes, pedidosPorCliente, itensPorPedido,
+      pedidos: quantosPedidos || PEDIDOS_BASE_PADRAO });
+  }
+  const nomeProduto = (id) => {
+    const p = DB.byId('produtos', id);
+    return p ? ((p.codigo ? p.codigo + ' · ' : '') + (p.nome || '')) : 'produto removido';
+  };
+  const rotuloTam = (produtoId, tam) => {
+    const p = DB.byId('produtos', produtoId) || {};
+    if (tam === 'AV') return 'avulso (unidades)';
+    const un = tam === 'P' ? p.unid_placa_p : p.unid_placa_g;
+    return (tam === 'P' ? 'pequena' : 'grande') + (un ? ' · ' + un + ' un' : '');
+  };
+
+  // ---- tela 1: lista de planejamentos salvos ----
+  function telaSugestao() {
+    const wrap = el('div');
+    const m = modal(wrap, { titulo: 'Sugestão de mercadorias', full: true });
+    render();
+    function render() {
+      wrap.innerHTML = '';
+      wrap.appendChild(el('p', { class: 'sub' },
+        'Escolha os clientes da rota e o sistema calcula, pelo histórico de ' +
+        'pedidos deles, quanta mercadoria levar no carro. É só planejamento: ' +
+        'não baixa estoque nem cria pedido.'));
+      wrap.appendChild(el('button', {
+        class: 'btn big w100 mt12', onclick: () => { m.fechar(); editarPlanejamento(null); }
+      }, rot('mais', 'Novo planejamento de rota')));
+      const lista = planejamentos();
+      wrap.appendChild(el('h3', { class: 'mt16' }, 'Planejamentos salvos'));
+      if (!lista.length) {
+        wrap.appendChild(el('p', { class: 'vazio' }, 'Nenhum planejamento salvo ainda.'));
+        return;
+      }
+      const box = el('div', { class: 'col gap8 mt8' });
+      for (const pl of lista) {
+        const nCli = (pl.cliente_ids || []).length;
+        box.appendChild(el('div', { class: 'item-lista' },
+          el('div', { class: 'grow', onclick: () => { m.fechar(); editarPlanejamento(pl.id); } },
+            el('strong', null, pl.nome || 'Planejamento de ' + dataBR(pl.data)),
+            el('span', { class: 'sub' },
+              dataBR(pl.data) + ' · ' + nCli + ' cliente(s) · ' +
+              (pl.total_placas || 0) + ' placa(s)' +
+              (pl.rota ? ' · ' + pl.rota : ''))),
+          el('button', {
+            class: 'btn-mini vermelho', onclick: async () => {
+              if (!(await confirmar('Excluir o planejamento "' +
+                (pl.nome || dataBR(pl.data)) + '"? Isso não mexe em pedido nenhum.',
+              { perigo: true, ok: 'Excluir' }))) return;
+              DB.remove('planejamentos', pl.id);
+              toast('Planejamento excluído.');
+              render();
+            }
+          }, ico('lixeira'))));
+      }
+      wrap.appendChild(box);
+    }
+  }
+
+  // ---- tela 2: montar/editar um planejamento ----
+  function editarPlanejamento(planId) {
+    const s = sessao();
+    const salvo = planId ? DB.byId('planejamentos', planId) : null;
+    // estado da tela (só vira registro quando o vendedor salva)
+    const est = {
+      id: (salvo && salvo.id) || null,
+      nome: (salvo && salvo.nome) || '',
+      data: (salvo && salvo.data) || hojeISO(),
+      cliente_ids: ((salvo && salvo.cliente_ids) || []).slice(),
+      pedidos_base: (salvo && salvo.pedidos_analisados) || PEDIDOS_BASE_PADRAO,
+      ajustes: Object.assign({}, (salvo && salvo.ajustes) || {}),
+      sug: (salvo && salvo.sug) || null
+    };
+    const wrap = el('div');
+    const m = modal(wrap, { titulo: est.id ? 'Editar planejamento' : 'Novo planejamento', full: true });
+    render();
+
+    function render() {
+      wrap.innerHTML = '';
+      // ── cabeçalho: nome e data da rota ──
+      const nomeIn = el('input', { class: 'input big', placeholder: 'Nome da rota (ex.: Chapecó — semana 2)', value: est.nome });
+      nomeIn.oninput = () => { est.nome = nomeIn.value; };
+      const dataIn = el('input', { class: 'input big', type: 'date', value: est.data });
+      dataIn.onchange = () => { est.data = dataIn.value || hojeISO(); };
+      wrap.appendChild(el('div', { class: 'col gap8' },
+        el('label', { class: 'campo' }, el('span', { class: 'sub' }, 'Nome do planejamento'), nomeIn),
+        el('label', { class: 'campo' }, el('span', { class: 'sub' }, 'Data prevista da rota'), dataIn)));
+
+      // ── clientes escolhidos ──
+      wrap.appendChild(el('div', { class: 'row space mt16' },
+        el('h3', null, 'Clientes da rota'),
+        el('strong', null, est.cliente_ids.length + ' selecionado(s)')));
+      wrap.appendChild(el('button', {
+        class: 'btn btn-sec w100 mt8', onclick: () => escolherClientes()
+      }, rot('mais', 'Pesquisar e adicionar clientes')));
+      const lista = el('div', { class: 'col gap8 mt8' });
+      if (!est.cliente_ids.length)
+        lista.appendChild(el('p', { class: 'vazio' }, 'Nenhum cliente na lista ainda.'));
+      for (const id of est.cliente_ids) {
+        const c = DB.byId('clientes', id);
+        if (!c) continue;
+        const nPed = pedidosDoCliente(id).length;
+        lista.appendChild(el('div', { class: 'item-lista compacto' },
+          el('div', { class: 'grow' },
+            el('strong', null, nomeExib(c)),
+            el('span', { class: 'sub' },
+              [c.cidade, c.uf].filter(Boolean).join(' - ') +
+              (C.rotaDoCliente(c) ? ' · ' + C.rotaDoCliente(c) : '') +
+              ' · ' + (nPed ? nPed + ' pedido(s) no histórico' : 'sem histórico de pedido'))),
+          el('button', {
+            class: 'btn-mini', onclick: () => {
+              est.cliente_ids = est.cliente_ids.filter(x => x !== id);
+              est.sug = null;
+              render();
+            }
+          }, ico('menos'))));
+      }
+      wrap.appendChild(lista);
+
+      // ── quantos pedidos olhar ──
+      wrap.appendChild(el('div', { class: 'campo-box azul mt12' },
+        el('div', { class: 'campo-box-tit' }, 'Base do cálculo'),
+        el('div', { class: 'row gap8 mt4' },
+          ...[1, 2, 3, 5].map(n => el('button', {
+            class: 'btn-mini' + (est.pedidos_base === n ? ' classe-ativa' : ''),
+            onclick: () => { est.pedidos_base = n; est.sug = null; render(); }
+          }, n === 1 ? 'último pedido' : 'últimos ' + n))),
+        el('p', { class: 'campo-box-ajuda' },
+          'A média é tirada dos últimos pedidos de cada cliente e arredondada ' +
+          'para cima — faltar mercadoria na farmácia custa venda, sobrar só ' +
+          'custa espaço no carro.')));
+
+      // ── gerar ──
+      wrap.appendChild(el('button', {
+        class: 'btn big w100 mt12', onclick: () => {
+          if (!est.cliente_ids.length) return toast('Adicione pelo menos um cliente.', 'erro');
+          est.sug = gerarSugestao(est.cliente_ids, est.pedidos_base);
+          toast('Sugestão gerada a partir do histórico de ' + est.cliente_ids.length + ' cliente(s).');
+          render();
+        }
+      }, rot('grafico', est.sug ? 'Gerar sugestão de novo' : 'Gerar sugestão de mercadorias')));
+
+      if (est.sug) wrap.appendChild(blocoResultado());
+
+      // ── salvar ──
+      wrap.appendChild(el('button', {
+        class: 'btn big w100 mt16 btn-sec', onclick: () => salvar()
+      }, rot('salvar', est.id ? 'Salvar alterações' : 'Salvar planejamento')));
+    }
+
+    // resultado + edição manual + de quem veio cada quantidade
+    function blocoResultado() {
+      const linhas = C.aplicarAjustes(C.ordenarSugestao(est.sug.linhas, (id) => DB.byId('produtos', id)), est.ajustes);
+      const box = el('div', { class: 'mt16' });
+      box.appendChild(el('h3', null, 'Mercadoria a separar'));
+      if (est.sug.clientesSemHistorico)
+        box.appendChild(el('div', { class: 'aviso mt4' }, ico('alerta', 'ic-sm'),
+          ' ' + est.sug.clientesSemHistorico + ' cliente(s) sem histórico de pedido: ' +
+          'eles não entram na conta. Ajuste a quantidade à mão se for levar para eles.'));
+      const tot = el('div', { class: 'placas-total mt8' });
+      const pintarTotal = () => {
+        const lin = C.aplicarAjustes(C.ordenarSugestao(est.sug.linhas, (id) => DB.byId('produtos', id)), est.ajustes);
+        const n = C.totalLevar(lin), av = C.totalLevarAvulsas(lin);
+        repor(tot,
+          el('div', { class: 'placas-total-num' }, 'TOTAL: ' + n + (n === 1 ? ' PLACA' : ' PLACAS') + ' A LEVAR'),
+          el('div', { class: 'placas-total-det' },
+            lin.filter(l => l.tamanho === 'P').reduce((t, l) => t + l.levar, 0) + ' pequena(s) · ' +
+            lin.filter(l => l.tamanho === 'G').reduce((t, l) => t + l.levar, 0) + ' grande(s)' +
+            (av ? ' · ' + av + ' un avulsa(s)' : '')));
+      };
+      pintarTotal();
+      box.appendChild(tot);
+
+      for (const l of linhas) {
+        const chave = l.produto_id + '|' + l.tamanho;
+        const inp = el('input', {
+          class: 'input num', type: 'number', inputmode: 'numeric', min: '0',
+          value: String(l.levar)
+        });
+        inp.oninput = () => {
+          const v = inp.value;
+          if (v === '') delete est.ajustes[chave];
+          else est.ajustes[chave] = Math.max(0, parseInt(v, 10) || 0);
+          pintarTotal();
+          selo.replaceChildren(est.ajustes[chave] != null && est.ajustes[chave] !== l.sugerido
+            ? el('span', { class: 'badge aviso' }, 'alterado · sugerido ' + l.sugerido) : el('span'));
+        };
+        const selo = el('span');
+        if (l.manual) selo.appendChild(el('span', { class: 'badge aviso' }, 'alterado · sugerido ' + l.sugerido));
+        const deQuem = el('div', { class: 'sug-de-quem' });
+        const verDeQuem = () => {
+          if (deQuem.childElementCount) { deQuem.innerHTML = ''; return; }
+          repor(deQuem,
+            el('div', { class: 'sug-de-quem-tit' }, 'De onde saiu esta quantidade'),
+            ...l.clientes.map(cl => el('div', { class: 'row space sug-linha-cli' },
+              el('span', null, cl.nome), el('strong', null, cl.placas + ' placa(s)'))));
+        };
+        box.appendChild(el('div', { class: 'sug-item mt8' },
+          el('div', { class: 'row space' },
+            el('div', { class: 'grow' },
+              el('strong', null, nomeProduto(l.produto_id)),
+              el('div', { class: 'sub' }, rotuloTam(l.produto_id, l.tamanho))),
+            el('div', { class: 'sug-qtde' }, inp)),
+          el('div', { class: 'row gap8 mt4' }, selo,
+            el('button', { class: 'btn-link', onclick: verDeQuem },
+              rot('lupa', l.clientes.length + ' cliente(s) na conta'))),
+          deQuem));
+      }
+
+      box.appendChild(el('button', {
+        class: 'btn w100 mt12 btn-sec', onclick: () => {
+          est.ajustes = {}; toast('Quantidades voltaram para a sugestão do sistema.'); render();
+        }
+      }, rot('sincronizar', 'Desfazer as alterações manuais')));
+      box.appendChild(el('button', {
+        class: 'btn big w100 mt8 btn-cupom', onclick: () => relatorioSeparacao()
+      }, rot('documento', 'Relatório para separar o estoque')));
+      return box;
+    }
+
+    // ---- escolher clientes: busca + filtro por rota e cidade ----
+    function escolherClientes() {
+      const caixa = el('div');
+      const mm = modal(caixa, { titulo: 'Adicionar clientes', full: true });
+      const f = { q: '', rota: '', cidade: '' };
+      const base = clientesDoRep(repEfetivoId()).filter(c => c.status !== 'inativo');
+      pintar();
+      function pintar() {
+        caixa.innerHTML = '';
+        caixa.appendChild(el('button', {
+          class: 'btn w100', onclick: () => { mm.fechar(); render(); }
+        }, rot('check', 'Pronto, voltar ao planejamento')));
+        const busca = el('input', { class: 'input big', placeholder: 'Buscar nome, cidade ou CNPJ…', value: f.q });
+        busca.oninput = () => { f.q = busca.value; pintarLista(); };
+        const rotas = C.ROTAS_NOMES.filter(n => base.some(c => C.rotaDoCliente(c) === n));
+        const cidades = Array.from(new Set(base.map(c => (c.cidade || '').trim()).filter(Boolean)))
+          .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const selRota = el('select', { class: 'input' },
+          el('option', { value: '' }, 'Todas as rotas'),
+          rotas.map(n => el('option', { value: n, selected: f.rota === n ? '' : null }, n)));
+        selRota.onchange = () => { f.rota = selRota.value; pintarLista(); };
+        const selCidade = el('select', { class: 'input' },
+          el('option', { value: '' }, 'Todas as cidades'),
+          cidades.map(n => el('option', { value: n, selected: f.cidade === n ? '' : null }, n)));
+        selCidade.onchange = () => { f.cidade = selCidade.value; pintarLista(); };
+        const info = el('div', { class: 'sub mt8' });
+        const listaEl = el('div', { class: 'lista lista-busca' });
+        caixa.appendChild(el('div', { class: 'busca-produto' }, busca));
+        caixa.appendChild(el('div', { class: 'row gap8 mt8' }, selRota, selCidade));
+        // atalho: joga a rota inteira de uma vez
+        caixa.appendChild(el('button', {
+          class: 'btn btn-sec w100 mt8', onclick: () => {
+            const alvo = filtrar();
+            let n = 0;
+            for (const c of alvo) if (!est.cliente_ids.includes(c.id)) { est.cliente_ids.push(c.id); n++; }
+            est.sug = null;
+            toast(n ? n + ' cliente(s) adicionado(s).' : 'Todos esses já estavam na lista.');
+            pintarLista();
+          }
+        }, rot('mais', 'Adicionar todos os que estão filtrados')));
+        caixa.appendChild(info);
+        caixa.appendChild(listaEl);
+        window.NSUI.focoSuave(busca, 60);
+        pintarLista();
+
+        function filtrar() {
+          const q = f.q.trim().toLowerCase();
+          const qNum = q.replace(/\D/g, '');
+          return base.filter(c => {
+            if (f.rota && C.rotaDoCliente(c) !== f.rota) return false;
+            if (f.cidade && (c.cidade || '').trim() !== f.cidade) return false;
+            if (!q) return true;
+            return (c.nome || '').toLowerCase().includes(q) ||
+              (c.nome_fantasia || '').toLowerCase().includes(q) ||
+              (c.razao_social || '').toLowerCase().includes(q) ||
+              (c.cidade || '').toLowerCase().includes(q) ||
+              (qNum && (c.cnpj_cpf || '').replace(/\D/g, '').includes(qNum));
+          }).sort((a, b) => (a.cidade || '').localeCompare(b.cidade || '', 'pt-BR') ||
+            (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+        }
+        function pintarLista() {
+          const cls = filtrar();
+          info.textContent = cls.length + ' cliente(s) · ' + est.cliente_ids.length + ' na rota';
+          listaEl.innerHTML = '';
+          for (const c of cls.slice(0, 120)) {
+            const dentro = est.cliente_ids.includes(c.id);
+            listaEl.appendChild(el('button', {
+              class: 'item-lista' + (dentro ? ' escolhido' : ''),
+              onclick: () => {
+                if (dentro) est.cliente_ids = est.cliente_ids.filter(x => x !== c.id);
+                else est.cliente_ids.push(c.id);
+                est.sug = null;
+                pintarLista();
+              }
+            },
+              el('strong', null, dentro ? ico('check', 'ic-sm') : null, nomeExib(c)),
+              el('span', { class: 'sub' },
+                [c.cidade, c.uf].filter(Boolean).join(' - ') +
+                (C.rotaDoCliente(c) ? ' · ' + C.rotaDoCliente(c) : '') +
+                ' · ' + pedidosDoCliente(c.id).length + ' pedido(s)')));
+          }
+          if (!cls.length) listaEl.appendChild(el('p', { class: 'vazio' }, 'Nenhum cliente com esse filtro.'));
+        }
+      }
+    }
+
+    function salvar() {
+      if (!est.cliente_ids.length) return toast('Adicione pelo menos um cliente antes de salvar.', 'erro');
+      const linhas = est.sug
+        ? C.aplicarAjustes(C.ordenarSugestao(est.sug.linhas, (id) => DB.byId('produtos', id)), est.ajustes)
+        : [];
+      const corpo = {
+        nome: est.nome.trim() || ('Rota de ' + dataBR(est.data)),
+        data: est.data,
+        representante_id: (s && s.rep && s.rep.id) || null,
+        cliente_ids: est.cliente_ids.slice(),
+        pedidos_analisados: est.pedidos_base,
+        ajustes: est.ajustes,
+        sug: est.sug,
+        linhas,
+        total_placas: C.totalLevar(linhas),
+        total_avulsas: C.totalLevarAvulsas(linhas),
+        rota: (() => {
+          const rs = Array.from(new Set(est.cliente_ids
+            .map(id => C.rotaDoCliente(DB.byId('clientes', id))).filter(Boolean)));
+          return rs.length === 1 ? rs[0] : (rs.length ? rs.length + ' rotas' : null);
+        })()
+      };
+      if (est.id) DB.update('planejamentos', est.id, corpo);
+      else est.id = DB.insert('planejamentos', corpo).id;
+      toast('Planejamento salvo. Nenhum estoque foi movimentado.');
+      m.fechar();
+      telaSugestao();
+    }
+
+    // ---- relatório de separação (PDF) ----
+    function relatorioSeparacao() {
+      const linhas = C.aplicarAjustes(C.ordenarSugestao(est.sug.linhas, (id) => DB.byId('produtos', id)), est.ajustes);
+      const corpo = linhas.map(l => [
+        nomeProduto(l.produto_id),
+        l.tamanho === 'AV' ? 'Avulso' : (l.tamanho === 'P' ? 'Placa pequena' : 'Placa grande'),
+        rotuloTam(l.produto_id, l.tamanho),
+        String(l.levar) + (l.manual ? ' (ajustado)' : ''),
+        l.clientes.map(c => c.nome + ' (' + c.placas + ')').join(', ')
+      ]);
+      const nCli = est.cliente_ids.length;
+      const totalP = C.totalLevar(linhas), totalAv = C.totalLevarAvulsas(linhas);
+      corpo.push(['TOTAL A LEVAR', '', '',
+        String(totalP) + ' placa(s)' + (totalAv ? ' + ' + totalAv + ' un' : ''), '']);
+      // e, no fim, a lista dos clientes da rota com o que cabe a cada um —
+      // é por ela que o vendedor confere se a rota do dia está completa
+      corpo.push(['', '', '', '', '']);
+      corpo.push(['CLIENTES DA ROTA', 'Cidade', 'Rota', 'Placas', 'Pedidos analisados']);
+      for (const pc of est.sug.porCliente) {
+        const c = DB.byId('clientes', pc.cliente_id) || {};
+        corpo.push([
+          pc.nome, [c.cidade, c.uf].filter(Boolean).join(' - '),
+          C.rotaDoCliente(c) || '—',
+          pc.semHistorico ? 'sem histórico' : String(pc.placas),
+          String(pc.pedidos_analisados)
+        ]);
+      }
+      const blob = window.NSPDF.gerarRelatorio({
+        titulo: 'Separação de mercadoria — ' + (est.nome.trim() || dataBR(est.data)),
+        subtitulo: dataBR(est.data) + ' · ' + nCli + ' cliente(s) · base: últimos ' +
+          est.pedidos_base + ' pedido(s) · TOTAL ' + totalP + ' placa(s)' +
+          (totalAv ? ' + ' + totalAv + ' unidade(s) avulsa(s)' : '') +
+          ' · planejamento, não movimenta estoque',
+        colunas: [
+          { t: 'Mercadoria', peso: 3 }, { t: 'Tipo', peso: 1.3 },
+          { t: 'Tamanho', peso: 1.2 }, { t: 'Levar', peso: .9 },
+          { t: 'De quais clientes', peso: 3.2 }
+        ],
+        linhas: corpo
+      });
+      window.NSUI.baixar(blob, 'separacao-' + est.data + '.pdf');
+      toast('Relatório de separação gerado.');
+    }
   }
 
   // ================= EXPORTAR RELATÓRIOS (PDF e Excel) =================
@@ -3570,7 +4085,7 @@
 
   // ---------- Admin: Clientes ----------
   const CAMPOS_CLIENTE = ['nome', 'nome_fantasia', 'razao_social', 'cnpj_cpf', 'inscricao_estadual', 'contato', 'email', 'telefone', 'celular',
-    'endereco', 'bairro', 'cidade', 'uf', 'cep', 'rede', 'tabela_permitida',
+    'endereco', 'bairro', 'cidade', 'uf', 'cep', 'rede', 'tabela_permitida', 'rota',
     'semana_padrao', 'dia_semana_padrao', 'frequencia_dias'];
 
   function telaAdminClientes() {
@@ -3751,6 +4266,13 @@
     const tabSel = el('select', { class: 'input' },
       C.TABELAS_PERMITIDAS.map(([v, r]) =>
         el('option', { value: v, selected: C.tabelaPermitida(c) === v ? '' : null }, r)));
+    // ROTA: normalmente sai sozinha da CIDADE. Este campo serve para a exceção —
+    // cidade que não está em nenhuma das 9 rotas, ou cliente que o vendedor
+    // prefere atender junto com outra região.
+    const rotaSel = el('select', { class: 'input' },
+      el('option', { value: '' }, 'Automática pela cidade' +
+        (C.rotaDaCidade(c.cidade, c.uf) ? ' (' + C.rotaDaCidade(c.cidade, c.uf) + ')' : ' — cidade fora das rotas')),
+      C.ROTAS_NOMES.map(n => el('option', { value: n, selected: c.rota === n ? '' : null }, n)));
     const mm = modal(el('div', { class: 'col gap8' },
       inp('nome', 'Nome na lista * (como você chama o cliente)'),
       inp('nome_fantasia', 'Nome fantasia (nome comercial da loja)'),
@@ -3761,6 +4283,9 @@
       campoCep,
       inp('endereco', 'Endereço (rua e número)'), inp('bairro', 'Bairro'), inp('cidade', 'Cidade *'), inp('uf', 'UF *'),
       inp('rede', 'Rede (ex.: Clamed)'), inp('recebimento_dias', 'Prazo comissão (dias — Clamed = 45)', 'number'),
+      el('label', { class: 'campo' },
+        el('span', { class: 'sub' }, 'Rota deste cliente'), rotaSel,
+        el('span', { class: 'sub' }, 'A rota vem da cidade. Troque só se este cliente precisar entrar noutra.')),
       el('label', { class: 'campo' },
         el('span', { class: 'sub' }, 'Tabela de preço permitida neste cliente'), tabSel,
         el('span', { class: 'sub' }, 'Deixando só uma, o vendedor não escolhe errado na hora do pedido.')),
@@ -3782,7 +4307,8 @@
           const body = {
             representante_id: repSel.value, status: statusSel.value,
             dia_semana_padrao: diaSel.value || null, classe: classeSel.value,
-            tabela_permitida: tabSel.value, prioridade: prioSel.value === '1'
+            tabela_permitida: tabSel.value, prioridade: prioSel.value === '1',
+            rota: rotaSel.value || null
           };
           for (const [k, elInp] of Object.entries(campos)) {
             let v = elInp.value.trim();

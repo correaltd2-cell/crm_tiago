@@ -9,7 +9,9 @@
   const CFG = window.NS_CONFIG || {};
   const TABLES = ['representantes', 'clientes', 'visitas', 'pendencias', 'rotas',
     'pernoites', 'despesas', 'configuracoes', 'produtos', 'cliente_produtos',
-    'pedidos', 'pedido_itens', 'cliente_notas'];
+    'pedidos', 'pedido_itens', 'cliente_notas',
+    // planejamento de mercadorias para carregar no carro (não mexe em estoque)
+    'planejamentos'];
   const PK = { configuracoes: 'chave' }; // demais: id
 
   const mem = {}; // cache em memória (espelho do localStorage)

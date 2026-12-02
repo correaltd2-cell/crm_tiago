@@ -356,6 +356,98 @@
 
   // ---------- Regiões de roteiro (lógica do vendedor) ----------
   // O roteiro anda em BLOCOS por região — assim nenhuma região é esquecida.
+  // ══════════ SUGESTÃO DE MERCADORIAS PARA A ROTA ══════════
+  // O vendedor escolhe os clientes que vai visitar e o sistema olha o HISTÓRICO
+  // REAL de pedidos de cada um para dizer quanto de cada mercadoria ele precisa
+  // levar no carro. Nada é inventado: se o cliente nunca comprou aquela placa,
+  // ela não entra na conta dele.
+  //
+  // Como a previsão é feita, cliente por cliente e linha por linha:
+  //   • olha os últimos `pedidos` pedidos daquele cliente (padrão: 3);
+  //   • para cada produto + tamanho (P, G ou avulso), tira a MÉDIA de placas
+  //     que ele costuma levar, arredondada para cima (meia placa não existe);
+  //   • soma a previsão de todos os clientes da rota.
+  // Arredondar para cima é de propósito: faltar mercadoria na farmácia custa
+  // venda, sobrar só custa espaço no carro.
+  //
+  // itensPorPedido: { pedidoId: [ {produto_id, tamanho, placas}, ... ] }
+  // pedidosDoCliente: lista de pedidos já filtrada e ordenada do mais novo para
+  //   o mais antigo (cada um com id e data).
+  function sugerirMercadorias({ clientes, pedidosPorCliente, itensPorPedido, pedidos }) {
+    const quantos = Math.max(1, parseInt(pedidos, 10) || 3);
+    const linhas = new Map();   // chave produto|tamanho
+    const porCliente = [];
+    for (const cli of (clientes || [])) {
+      const peds = (pedidosPorCliente[cli.id] || []).slice(0, quantos);
+      const doCliente = new Map();
+      for (const ped of peds) {
+        for (const it of (itensPorPedido[ped.id] || [])) {
+          const placas = Math.max(0, parseInt(it.placas, 10) || 0);
+          if (!placas || !it.produto_id) continue;
+          const tam = it.tamanho || 'P';
+          const k = it.produto_id + '|' + tam;
+          const a = doCliente.get(k) || { produto_id: it.produto_id, tamanho: tam, total: 0, pedidos: 0 };
+          a.total += placas; a.pedidos++;
+          doCliente.set(k, a);
+        }
+      }
+      const doClienteLista = [];
+      for (const a of doCliente.values()) {
+        // média do que ele leva por pedido, para cima
+        const media = Math.ceil(a.total / Math.max(1, Math.min(peds.length, quantos)));
+        doClienteLista.push({ produto_id: a.produto_id, tamanho: a.tamanho,
+          placas: media, base_total: a.total, base_pedidos: a.pedidos });
+        const k = a.produto_id + '|' + a.tamanho;
+        const g = linhas.get(k) || { produto_id: a.produto_id, tamanho: a.tamanho,
+          sugerido: 0, clientes: [] };
+        g.sugerido += media;
+        g.clientes.push({ cliente_id: cli.id, nome: cli.nome, placas: media });
+        linhas.set(k, g);
+      }
+      porCliente.push({ cliente_id: cli.id, nome: cli.nome,
+        pedidos_analisados: peds.length, linhas: doClienteLista,
+        placas: doClienteLista.reduce((t, l) => t + (l.tamanho === 'AV' ? 0 : l.placas), 0),
+        avulsas: doClienteLista.reduce((t, l) => t + (l.tamanho === 'AV' ? l.placas : 0), 0),
+        semHistorico: peds.length === 0 });
+    }
+    const lista = [...linhas.values()];
+    return {
+      linhas: lista,
+      porCliente,
+      totalPlacas: lista.reduce((t, l) => t + (l.tamanho === 'AV' ? 0 : l.sugerido), 0),
+      totalAvulsas: lista.reduce((t, l) => t + (l.tamanho === 'AV' ? l.sugerido : 0), 0),
+      clientesSemHistorico: porCliente.filter(c => c.semHistorico).length,
+      pedidosPorCliente: quantos
+    };
+  }
+  // ordena as linhas da sugestão na ordem do catálogo, P antes de G antes de avulso
+  function ordenarSugestao(linhas, produtoDe) {
+    const prod = produtoDe || (() => ({}));
+    return (linhas || []).slice().sort((a, b) => {
+      const pa = prod(a.produto_id) || {}, pb = prod(b.produto_id) || {};
+      const d = ordemProduto(pa) - ordemProduto(pb);
+      if (d) return d;
+      const n = String(pa.nome || '').localeCompare(String(pb.nome || ''), 'pt-BR');
+      if (n) return n;
+      return (ORDEM_TAMANHO[a.tamanho] ?? 9) - (ORDEM_TAMANHO[b.tamanho] ?? 9);
+    });
+  }
+  // o que vai de verdade no carro: a sugestão com as correções feitas à mão
+  // (editar aqui não mexe em pedido nenhum nem baixa estoque)
+  function aplicarAjustes(linhas, ajustes) {
+    const aj = ajustes || {};
+    return (linhas || []).map(l => {
+      const k = l.produto_id + '|' + l.tamanho;
+      const temManual = Object.prototype.hasOwnProperty.call(aj, k) && aj[k] !== '' && aj[k] != null;
+      const levar = temManual ? Math.max(0, parseInt(aj[k], 10) || 0) : l.sugerido;
+      return Object.assign({}, l, { levar, manual: temManual && levar !== l.sugerido });
+    });
+  }
+  const totalLevar = (linhas) =>
+    (linhas || []).reduce((t, l) => t + (l.tamanho === 'AV' ? 0 : (l.levar == null ? l.sugerido : l.levar)), 0);
+  const totalLevarAvulsas = (linhas) =>
+    (linhas || []).reduce((t, l) => t + (l.tamanho === 'AV' ? (l.levar == null ? l.sugerido : l.levar) : 0), 0);
+
   // ── AS ROTAS DE VERDADE, cidade por cidade ────────────────────────────────
   // O vendedor roda em 9 rotas fechadas. Antes a "região" era adivinhada pela
   // distância até um ponto no mapa — cliente sem coordenada ficava sem região
@@ -955,6 +1047,7 @@
     metaDoDia, metaEquipe,
     REGIOES, regiaoDoCliente, planejarPorRegioes,
     ROTAS, ROTAS_NOMES, normCidade, rotaDaCidade, rotaDoCliente, cidadesDaRota,
+    sugerirMercadorias, ordenarSugestao, aplicarAjustes, totalLevar, totalLevarAvulsas,
     parseCSV, toCSV, CICLOS
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

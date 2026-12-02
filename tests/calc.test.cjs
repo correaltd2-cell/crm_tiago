@@ -211,6 +211,97 @@ eq('dá para trocar o preço no cadastro do produto',
 eq('nome da tabela na tela', C.nomeTabela('saojoao'), 'Tabela São João');
 eq('tabela desconhecida cai na Simples', C.nomeTabela('xx'), 'Tabela Simples');
 
+console.log('Rotas por cidade (as 9 de verdade):');
+eq('são 9 rotas', C.ROTAS_NOMES.length, 9);
+eq('e 117 cidades no total',
+  C.ROTAS.reduce((t, r) => t + r.cidades.length, 0), 117);
+eq('Passo Fundo', C.rotaDaCidade('Passo Fundo', 'RS'), 'Passo Fundo e região');
+eq('Erechim', C.rotaDaCidade('Erechim', 'RS'), 'Erechim e região');
+eq('Sananduva é da Tapejara', C.rotaDaCidade('Sananduva', 'RS'), 'Tapejara');
+eq('Ijuí é da Santa Rosa', C.rotaDaCidade('Ijuí', 'RS'), 'Santa Rosa');
+eq('Nonoai é da Frederico', C.rotaDaCidade('Nonoai', 'RS'), 'Frederico Westphalen');
+eq('Seara é da Concórdia', C.rotaDaCidade('Seara', 'SC'), 'Concórdia');
+eq('Palmitos é do Chapecó', C.rotaDaCidade('Palmitos', 'SC'), 'Chapecó');
+eq('Mondaí é do São Miguel', C.rotaDaCidade('Mondaí', 'SC'), 'São Miguel do Oeste');
+eq('Capinzal é da Joaçaba', C.rotaDaCidade('Capinzal', 'SC'), 'Joaçaba');
+// acento, caixa e pontuação não atrapalham
+eq('sem acento acha igual', C.rotaDaCidade('SAO JOSE DO OURO', 'RS'), 'Tapejara');
+eq('minúscula acha igual', C.rotaDaCidade('águas de chapecó', 'SC'), 'Chapecó');
+// Barracão existe nos dois estados e cada um é de uma rota
+eq('Barracão-RS é da Tapejara', C.rotaDaCidade('Barracão', 'RS'), 'Tapejara');
+eq('Barracão-PR é do São Miguel', C.rotaDaCidade('Barracão', 'PR'), 'São Miguel do Oeste');
+eq('Barracão sem UF não chuta', C.rotaDaCidade('Barracão'), null);
+eq('cidade fora das rotas fica sem rota', C.rotaDaCidade('Porto Alegre', 'RS'), null);
+eq('a rota escrita no cadastro manda',
+  C.rotaDoCliente({ cidade: 'Porto Alegre', uf: 'RS', rota: 'Chapecó' }), 'Chapecó');
+eq('rota inventada no cadastro é ignorada',
+  C.rotaDoCliente({ cidade: 'Erechim', uf: 'RS', rota: 'Qualquer' }), 'Erechim e região');
+eq('cliente sem cidade não tem rota', C.rotaDoCliente({ uf: 'RS' }), null);
+eq('cidades da rota saem sem a UF grudada',
+  C.cidadesDaRota('São Miguel do Oeste').indexOf('Barracão') >= 0, true);
+// nenhuma cidade pode estar em duas rotas com a mesma UF
+{
+  const vistas = new Set(); let repetida = null;
+  for (const r of C.ROTAS) for (const c of r.cidades) {
+    const [nome, uf] = String(c).split('|');
+    const k = C.normCidade(nome) + '|' + (uf || r.uf);
+    if (vistas.has(k)) repetida = k; vistas.add(k);
+  }
+  eq('nenhuma cidade repetida entre as rotas', repetida, null);
+}
+
+console.log('Sugestão de mercadorias para a rota:');
+{
+  const clientes = [{ id: 'c1', nome: 'FARM A' }, { id: 'c2', nome: 'FARM B' },
+    { id: 'c3', nome: 'FARM NOVA' }];
+  const pedidosPorCliente = {
+    c1: [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }, { id: 'p4' }],
+    c2: [{ id: 'p5' }, { id: 'p6' }],
+    c3: []
+  };
+  const itensPorPedido = {
+    p1: [{ produto_id: 'A', tamanho: 'P', placas: 2 }, { produto_id: 'B', tamanho: 'G', placas: 1 }],
+    p2: [{ produto_id: 'A', tamanho: 'P', placas: 4 }, { produto_id: 'B', tamanho: 'G', placas: 1 }],
+    p3: [{ produto_id: 'A', tamanho: 'P', placas: 3 }],
+    p4: [{ produto_id: 'Z', tamanho: 'P', placas: 99 }],   // 4º pedido: fora da base
+    p5: [{ produto_id: 'A', tamanho: 'G', placas: 2 }, { produto_id: 'C', tamanho: 'AV', placas: 10 }],
+    p6: [{ produto_id: 'A', tamanho: 'G', placas: 4 }]
+  };
+  const r = C.sugerirMercadorias({ clientes, pedidosPorCliente, itensPorPedido, pedidos: 3 });
+  const acha = (prod, tam) => r.linhas.find(l => l.produto_id === prod && l.tamanho === tam);
+  eq('média das 3 últimas placas P da FARM A (2+4+3)/3', acha('A', 'P').sugerido, 3);
+  eq('média das G da FARM B (2+4)/2', acha('A', 'G').sugerido, 3);
+  eq('o que só apareceu uma vez também entra', acha('B', 'G').sugerido, 1);
+  eq('pedido mais antigo que a base NÃO conta', acha('Z', 'P'), undefined);
+  eq('total de placas da rota', r.totalPlacas, 7);
+  eq('avulso é contado à parte', r.totalAvulsas, 5);
+  eq('cliente sem histórico é avisado, não inventado', r.clientesSemHistorico, 1);
+  eq('dá para ver de que cliente veio cada quantidade',
+    acha('A', 'P').clientes.map(x => x.nome + ':' + x.placas).join(','), 'FARM A:3');
+  // tamanho P e G da MESMA coleção são linhas separadas (é assim que se separa)
+  eq('P e G da mesma coleção não se misturam',
+    acha('A', 'P').sugerido !== acha('A', 'G').sugerido ||
+    acha('A', 'P') !== acha('A', 'G'), true);
+  // média arredonda para cima: faltar mercadoria custa venda
+  eq('média arredonda para cima',
+    C.sugerirMercadorias({ clientes: [{ id: 'c1', nome: 'X' }],
+      pedidosPorCliente: { c1: [{ id: 'a' }, { id: 'b' }] },
+      itensPorPedido: { a: [{ produto_id: 'A', tamanho: 'P', placas: 1 }],
+        b: [{ produto_id: 'A', tamanho: 'P', placas: 2 }] },
+      pedidos: 3 }).totalPlacas, 2);
+  // edição manual
+  const aj = C.aplicarAjustes(r.linhas, { 'A|P': 15 });
+  eq('o número editado à mão vale', aj.find(l => l.produto_id === 'A' && l.tamanho === 'P').levar, 15);
+  eq('e fica marcado como alterado', aj.find(l => l.produto_id === 'A' && l.tamanho === 'P').manual, true);
+  eq('a sugestão original continua guardada',
+    aj.find(l => l.produto_id === 'A' && l.tamanho === 'P').sugerido, 3);
+  eq('o total passa a contar o que foi editado', C.totalLevar(aj), 19);
+  eq('apagando o ajuste volta a sugestão', C.totalLevar(C.aplicarAjustes(r.linhas, {})), 7);
+  eq('ajuste para zero é respeitado',
+    C.aplicarAjustes(r.linhas, { 'A|P': 0 }).find(l => l.produto_id === 'A' && l.tamanho === 'P').levar, 0);
+  eq('rota sem cliente nenhum dá zero',
+    C.sugerirMercadorias({ clientes: [], pedidosPorCliente: {}, itensPorPedido: {} }).totalPlacas, 0);
+}
 console.log('Ciclo com dia em texto (migração real):');
 eq('Segunda == dia 1', C.mesmoDia('Segunda', 1), true);
 eq('terça-feira == dia 2 (acento/feira)', C.mesmoDia('terça-feira', 2), true);
@@ -454,6 +545,23 @@ eq('4 opções no cadastro (ambas, simples, lucro, saojoao)', C.TABELAS_PERMITID
 // navegador: a garantia fica aqui, no código-fonte que gera cada peça.
 const fs = require('fs'), path = require('path');
 const lerPub = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+console.log('Sugestão de mercadorias — a tela:');
+// a tela não pode movimentar estoque: só planeja
+{
+  const appS = lerPub('public/js/app.js');
+  eq('a tela avisa que não movimenta estoque',
+    /Nenhum estoque foi movimentado/.test(appS), true);
+  eq('o planejamento é salvo numa coleção própria',
+    /DB\.insert\('planejamentos'/.test(appS), true);
+  eq('e nada de insert em pedidos dentro da sugestão',
+    /SUGESTÃO DE MERCADORIAS[\s\S]*?EXPORTAR RELATÓRIOS/.exec(appS)[0].indexOf("DB.insert('pedidos'"), -1);
+  eq('o relatório de separação existe', /function relatorioSeparacao/.test(appS), true);
+  eq('o menu Mais tem a aba', /'Sugestão de mercadorias'/.test(appS), true);
+  const dbS = lerPub('public/js/db.js');
+  eq('a coleção entra na sincronização', /'planejamentos'/.test(dbS), true);
+}
+
 const pdfJs = lerPub('public/js/pdf.js');
 const apiCupom = lerPub('api/cupom.js');
 const idxHtml = lerPub('public/index.html');
